@@ -1,5 +1,7 @@
-openai
+openai>=1.30,<4
 requests
 python-dotenv
-paho-mqtt
-gradio
+paho-mqtt>=2,<3
+jsonschema>=4.23,<5
+gradio>=6.30,<7
+mcp>=1.0,<2

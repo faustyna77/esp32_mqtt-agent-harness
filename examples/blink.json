@@ -1,0 +1,11 @@
+{
+  "name": "blink",
+  "autostart": true,
+  "repeat": 0,
+  "steps": [
+    {"action": "digital_write", "pin": 2, "state": "high"},
+    {"action": "wait", "milliseconds": 500},
+    {"action": "digital_write", "pin": 2, "state": "low"},
+    {"action": "wait", "milliseconds": 500}
+  ]
+}

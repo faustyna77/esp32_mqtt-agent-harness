@@ -1,13 +1,41 @@
 
 import json
+from copy import deepcopy
 
 from llm_client import chat_completion
 from tool_registry import TOOLS, execute_tool
 
 
 SYSTEM_PROMPT = """
-Jesteś asystentem sterującym ESP32.
+Jesteś agentem programującym ESP32 przez stały runtime w C i MQTT.
 Odpowiadaj po polsku.
+
+Tworzysz deklaratywne programy JSON. Nie zmieniasz firmware i nie przesyłasz kodu C ani Lua.
+Najpierw odczytaj get_device_info i list_programs, aby poznać możliwości i stan urządzenia.
+Program wymaga protokołu 2. Jeśli urządzenie go nie obsługuje, wyjaśnij potrzebę jednorazowej aktualizacji firmware.
+Narzędzia save_program/start_program/stop_program/get_program/get_program_status/delete_program
+zarządzają programami działającymi samodzielnie, także po odłączeniu czatu.
+save_program zapisuje, lecz NIE uruchamia. Po zapisie użyj start_program, potem get_program_status.
+Przed zmianą istniejącego programu pobierz jego definicję i zatrzymaj go.
+autostart=true uruchamia program po restarcie; stop_program nie zmienia tej opcji.
+Maksymalnie 4 programy, 32 kroki, 8 reguł, 3072 bajty na program.
+
+steps: digital_write(pin,state), pwm_write(pin,duty), wait(milliseconds:20..3600000).
+repeat:1 oznacza jeden przebieg; 0 = powtarzanie bez końca i wymaga kroku wait.
+Po zakończeniu sekwencji program pozostaje uruchomiony i utrzymuje ostatnie wyjścia.
+stop_program ustawia wszystkie jego wyjścia na LOW i zwalnia PWM.
+rules: input=digital/analog, pin, operator=eq/gt/lt, value,
+output_pin, output=digital/pwm, on_value, off_value, mode=level/rising.
+Dla digital wartości 0/1, dla ADC 0..4095, dla PWM 0..255 (5 kHz).
+level śledzi warunek: prawda => on_value, fałsz => off_value, również na starcie.
+rising reaguje na przejście warunku z fałszu na prawdę, nie na sam stan przy starcie.
+rising wymaga duration_ms:20..3600000; po czasie ustawia off_value.
+Powtórne zbocze podczas impulsu przedłuża go. Warunki są próbkowane co około 20 ms.
+Odczyt ostatnich wejść programu jest w get_program_status.
+Reguły i sekwencja muszą mieć odrębne wyjścia; ten sam pin nie może być wejściem i wyjściem.
+Uruchomione programy rezerwują piny; przy konflikcie wyjaśnij go i ustal zmianę.
+ADC jest surowe: nie przeliczaj na temperaturę bez modelu czujnika i kalibracji.
+Nie symuluj timerów kolejnymi wywołaniami modelu: używaj steps/rules.
 
 Masz dostęp do narzędzi do sterowania GPIO:
 - get_led_state, turn_led_on, turn_led_off — wbudowana dioda LED
@@ -32,8 +60,10 @@ Nie wymyślaj danych urządzenia.
 
 class ESP32Agent:
 
-    def __init__(self):
-        self.messages = [
+    def __init__(self, messages=None, on_event=None, max_steps=24):
+        self.on_event = on_event or (lambda event: None)
+        self.max_steps = max_steps
+        self.messages = deepcopy(messages) if messages is not None else [
             {
                 "role": "system",
                 "content": SYSTEM_PROMPT
@@ -41,12 +71,20 @@ class ESP32Agent:
         ]
 
     def chat(self, user_message):
+        try:
+            return self._chat(user_message)
+        except Exception as exc:
+            answer = f"Błąd modelu: {exc}. Sprawdź stan urządzenia przed ponowieniem polecenia."
+            self.messages.append({"role": "assistant", "content": answer})
+            return answer
+
+    def _chat(self, user_message):
         self.messages.append({
             "role": "user",
             "content": user_message
         })
 
-        for step in range(8):
+        for step in range(self.max_steps):
             stream = chat_completion(
                 messages=self.messages,
                 tools=TOOLS
@@ -64,7 +102,6 @@ class ESP32Agent:
 
                 # Streaming tekstu
                 if delta.content:
-                    print(delta.content, end="", flush=True)
                     text_parts.append(delta.content)
 
                 # Streaming wywołań narzędzi
@@ -126,7 +163,7 @@ class ESP32Agent:
                         tool["arguments"] or "{}"
                     )
 
-                    print(f"\n[TOOL CALL] {name}()", flush=True)
+                    self.on_event({"type": "tool_call", "name": name, "arguments": arguments})
 
                     result = execute_tool(
                         name,
@@ -134,7 +171,9 @@ class ESP32Agent:
                     )
 
                 except Exception as exc:
-                    result = {"error": str(exc)}
+                    result = {"success": False, "error": str(exc)}
+
+                self.on_event({"type": "tool_result", "name": name, "result": result})
 
                 # Wynik narzędzia wraca do LLM
                 self.messages.append({
@@ -146,4 +185,6 @@ class ESP32Agent:
                     )
                 })
 
-        return "Przekroczono limit kroków agenta."
+        answer = "Przekroczono limit kroków agenta. Sprawdź stan programu przed kontynuacją."
+        self.messages.append({"role": "assistant", "content": answer})
+        return answer

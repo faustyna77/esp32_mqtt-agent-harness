@@ -1,0 +1,11 @@
+{
+  "name": "adc_pwm",
+  "autostart": false,
+  "rules": [
+    {
+      "input": "analog", "pin": 34, "operator": "gt", "value": 2000,
+      "output_pin": 26, "output": "pwm", "on_value": 128, "off_value": 0,
+      "mode": "level"
+    }
+  ]
+}

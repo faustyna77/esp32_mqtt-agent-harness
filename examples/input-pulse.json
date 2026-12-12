@@ -1,0 +1,11 @@
+{
+  "name": "input_pulse",
+  "autostart": false,
+  "rules": [
+    {
+      "input": "digital", "pin": 34, "operator": "eq", "value": 1,
+      "output_pin": 25, "output": "digital", "on_value": 1, "off_value": 0,
+      "mode": "rising", "duration_ms": 5000
+    }
+  ]
+}

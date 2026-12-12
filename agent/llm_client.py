@@ -1,25 +1,18 @@
+from functools import lru_cache
 
-import os
-
-from dotenv import load_dotenv
 from openai import OpenAI
 
-load_dotenv()
+from config import model_config
 
-MODEL = os.environ["OPENROUTER_MODEL"]
 
-client = OpenAI(
-    base_url="https://openrouter.ai/api/v1",
-    api_key=os.environ["OPENROUTER_API_KEY"],
-    timeout=60.0
-)
+@lru_cache(maxsize=4)
+def client_for(base_url, api_key):
+    return OpenAI(base_url=base_url, api_key=api_key, timeout=90.0)
 
 
 def chat_completion(messages, tools):
-    return client.chat.completions.create(
-        model=MODEL,
-        messages=messages,
-        tools=tools,
-        tool_choice="auto",
-        stream=True
+    config = model_config()
+    return client_for(config["base_url"], config["api_key"]).chat.completions.create(
+        model=config["model"], messages=messages, tools=tools,
+        tool_choice="auto", stream=True,
     )

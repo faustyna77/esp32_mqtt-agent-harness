@@ -1,19 +1,20 @@
 #pragma once
 
+#define ESP32_DEVICE_ID "esp32-001"
+
 // Dane sieci Wi-Fi
-constexpr char WIFI_SSID[] = "TWOJA_SIEC_WIFI";
-constexpr char WIFI_PASSWORD[] = "TWOJE_HASLO_WIFI";
+static const char WIFI_SSID[] = "TWOJA_SIEC_WIFI";
+static const char WIFI_PASSWORD[] = "TWOJE_HASLO_WIFI";
 
 // Dane brokera EMQX Cloud
-constexpr char MQTT_HOST[] = "TWOJ_HOST.emqxsl.com";
-constexpr int MQTT_PORT = 8883;
+static const char MQTT_HOST[] = "TWOJ_HOST.emqxsl.com";
+static const int MQTT_PORT = 8883;
 
-constexpr char MQTT_USER[] = "esp32-device";
-constexpr char MQTT_PASS[] = "TWOJE_HASLO_MQTT";
+static const char MQTT_USER[] = "esp32-device";
+static const char MQTT_PASS[] = "TWOJE_HASLO_MQTT";
 
 // Certyfikat CA EMQX
-constexpr char ROOT_CA[] = R"PEM(
------BEGIN CERTIFICATE-----
-TUTAJ_WKLEJ_ZAWARTOSC_CERTYFIKATU
------END CERTIFICATE-----
-)PEM";
+static const char ROOT_CA[] =
+    "-----BEGIN CERTIFICATE-----\n"
+    "TUTAJ_WKLEJ_ZAWARTOSC_CERTYFIKATU\n"
+    "-----END CERTIFICATE-----\n";

@@ -1,1 +1,2 @@
 -r agent/requirements.txt
+platformio>=6.1,<7

@@ -25,3 +25,10 @@ __pycache__/
 
 # macOS
 .DS_Store
+
+# ESP-IDF generated files
+managed_components/
+build/
+sdkconfig.old
+.sessions/
+dist/

@@ -1,4 +1,12 @@
 from esp32_tools import (
+    get_device_info,
+    save_program,
+    list_programs,
+    get_program,
+    get_program_status,
+    start_program,
+    stop_program,
+    delete_program,
     ANALOG_INPUT_PINS,
     INPUT_PINS,
     OUTPUT_PINS,
@@ -10,9 +18,19 @@ from esp32_tools import (
     turn_led_off,
     turn_led_on,
 )
+from program_schema import PROGRAM_SCHEMA, object_schema
+from jsonschema import Draft202012Validator
 
 
 TOOL_FUNCTIONS = {
+    "get_device_info": get_device_info,
+    "save_program": save_program,
+    "list_programs": list_programs,
+    "get_program": get_program,
+    "get_program_status": get_program_status,
+    "start_program": start_program,
+    "stop_program": stop_program,
+    "delete_program": delete_program,
     "get_led_state": get_led_state,
     "turn_led_on": turn_led_on,
     "turn_led_off": turn_led_off,
@@ -160,8 +178,37 @@ TOOLS = [
 ]
 
 
+def runtime_tool(name, description, properties=None, required=None):
+    return {"type": "function", "function": {
+        "name": name, "description": description,
+        "parameters": object_schema(properties or {}, required or []),
+    }}
+
+
+TOOLS.extend([
+    runtime_tool("get_device_info", "Odczytuje identyfikator, wersje protokolu i mozliwosci ESP32. Uzyj przed programowaniem."),
+    runtime_tool("list_programs", "Lista zapisanych programow i ich aktualny stan."),
+    runtime_tool("save_program", "Waliduje i zapisuje program w pamieci ESP32. Nie uruchamia go. Zatrzymaj program przed nadpisaniem.",
+                 {"program": PROGRAM_SCHEMA}, ["program"]),
+])
+for name, description in {
+    "get_program": "Pobiera definicje zapisanego programu i jego stan.",
+    "get_program_status": "Odczytuje stan programu, ostatnie odczyty wejsc i bledy wykonania.",
+    "start_program": "Uruchamia zapisany program. Dzialajacego programu nie restartuje.",
+    "stop_program": "Zatrzymuje program i ustawia jego wyjscia na LOW, zwalnia PWM.",
+    "delete_program": "Usuwa zatrzymany program z pamieci trwalej ESP32.",
+}.items():
+    TOOLS.append(runtime_tool(name, description,
+                             {"name": PROGRAM_SCHEMA["properties"]["name"]}, ["name"]))
+
+TOOL_SCHEMAS = {tool["function"]["name"]: tool["function"]["parameters"] for tool in TOOLS}
+
+
 def execute_tool(name, arguments):
     if name not in TOOL_FUNCTIONS:
-        return {"error": f"Nieznane narzędzie: {name}"}
+        return {"success": False, "error": f"Nieznane narzędzie: {name}"}
 
+    errors = list(Draft202012Validator(TOOL_SCHEMAS[name]).iter_errors(arguments))
+    if errors:
+        return {"success": False, "error": errors[0].message}
     return TOOL_FUNCTIONS[name](**arguments)
