@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="ESP32 Agent — control, automate and observe ESP32 devices with natural language.">
+  <title>ESP32 Agent — Natural language control for hardware</title>
+  <style>
+    :root {
+      --bg: #07100e;
+      --panel: #0c1916;
+      --panel-2: #10211c;
+      --text: #e7f2e7;
+      --muted: #91a79b;
+      --line: #244136;
+      --green: #b7ee76;
+      --green-2: #72d6a0;
+      --amber: #f0bf72;
+      --max: 1160px;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      color: var(--text);
+      background: radial-gradient(circle at 75% -10%, #193c2e 0, transparent 38%), var(--bg);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+      line-height: 1.55;
+    }
+    a { color: inherit; text-decoration: none; }
+    .wrap { max-width: var(--max); margin: 0 auto; padding: 0 28px; }
+    header { border-bottom: 1px solid rgba(183,238,118,.13); }
+    nav { height: 74px; display: flex; align-items: center; justify-content: space-between; }
+    .brand { display: flex; gap: 11px; align-items: center; font-weight: 750; letter-spacing: -.02em; }
+    .mark { width: 31px; height: 31px; border: 2px solid var(--green); border-radius: 9px; position: relative; }
+    .mark::before, .mark::after { content: ""; position: absolute; background: var(--green); }
+    .mark::before { width: 12px; height: 2px; left: 7px; top: 13px; box-shadow: 0 -7px 0 var(--green), 0 7px 0 var(--green); }
+    .mark::after { width: 2px; height: 12px; top: 7px; left: 13px; box-shadow: -7px 0 0 var(--green), 7px 0 0 var(--green); opacity: .8; }
+    .navlinks { display: flex; gap: 26px; color: var(--muted); font-size: .92rem; }
+    .navlinks a:hover { color: var(--green); }
+    .button { border: 1px solid var(--green); color: var(--bg); background: var(--green); padding: 10px 16px; border-radius: 7px; font-weight: 700; font-size: .9rem; }
+    .button:hover { background: #d3ff9f; }
+    .hero { display: grid; grid-template-columns: 1.05fr .95fr; gap: 76px; align-items: center; padding: 104px 0 116px; }
+    .eyebrow { color: var(--green); font-size: .8rem; letter-spacing: .16em; text-transform: uppercase; font-weight: 750; }
+    h1 { font-size: clamp(2.8rem, 7vw, 5.6rem); line-height: .98; letter-spacing: -.075em; margin: 18px 0 24px; max-width: 720px; }
+    h1 span { color: var(--green); }
+    .lead { color: var(--muted); font-size: 1.16rem; max-width: 600px; margin-bottom: 30px; }
+    .hero-actions { display: flex; gap: 13px; align-items: center; flex-wrap: wrap; }
+    .ghost { border: 1px solid var(--line); padding: 10px 16px; border-radius: 7px; color: var(--text); }
+    .ghost:hover { border-color: var(--green-2); }
+    .terminal { background: #050a09; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 22px 70px rgba(0,0,0,.36); overflow: hidden; }
+    .terminal-bar { display: flex; align-items: center; gap: 7px; border-bottom: 1px solid var(--line); padding: 12px 15px; color: var(--muted); font: .75rem ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #df706a; }.dot:nth-child(2){background:#e8c56d}.dot:nth-child(3){background:#74d28b}
+    pre { margin: 0; padding: 25px; min-height: 230px; white-space: pre-wrap; font: .86rem/1.8 ui-monospace, SFMono-Regular, Menlo, monospace; color: #b6d6c1; }
+    .prompt { color: var(--green); }.cmd { color: var(--text); }.comment { color: #5e7c6c; }
+    section { padding: 88px 0; border-top: 1px solid rgba(183,238,118,.1); }
+    .section-head { max-width: 620px; margin-bottom: 36px; }
+    h2 { font-size: clamp(2rem, 4vw, 3.2rem); letter-spacing: -.055em; line-height: 1.05; margin: 10px 0 15px; }
+    .section-head p { color: var(--muted); }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    .card { background: linear-gradient(145deg, rgba(16,33,28,.95), rgba(9,22,18,.95)); border: 1px solid var(--line); padding: 24px; border-radius: 11px; min-height: 205px; }
+    .number { color: var(--amber); font: .8rem ui-monospace, monospace; }
+    h3 { margin: 18px 0 9px; font-size: 1.15rem; }.card p { color: var(--muted); font-size: .94rem; }
+    .architecture { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; align-items: stretch; }
+    .node { position: relative; padding: 24px 18px; border: 1px solid var(--line); background: var(--panel); text-align: center; }
+    .node:not(:last-child)::after { content: "→"; position: absolute; right: -15px; top: 33px; color: var(--green); background: var(--bg); padding: 0 4px; z-index: 1; }
+    .node strong { display: block; margin-bottom: 6px; }.node small { color: var(--muted); }
+    .install { display: flex; align-items: center; justify-content: space-between; gap: 18px; border: 1px solid var(--line); background: #050a09; border-radius: 9px; padding: 7px 8px 7px 17px; }
+    .install code { overflow: auto; font: .85rem ui-monospace, monospace; color: var(--green); white-space: nowrap; }
+    .copy { cursor: pointer; border: 0; background: var(--green); color: var(--bg); border-radius: 6px; padding: 9px 13px; font-weight: 750; }
+    .copy:hover { background: #d3ff9f; }
+    .checks { display: grid; grid-template-columns: 1fr 1fr; gap: 13px; }.check { border-left: 2px solid var(--green-2); padding: 2px 0 2px 15px; color: var(--muted); }.check b { color: var(--text); display: block; margin-bottom: 2px; }
+    footer { border-top: 1px solid rgba(183,238,118,.1); padding: 30px 0 42px; color: var(--muted); font-size: .86rem; display:flex; justify-content:space-between; gap:20px; }
+    @media (max-width: 800px) { .navlinks { display: none; }.hero { grid-template-columns: 1fr; padding: 72px 0 80px; gap: 42px; }.grid, .checks { grid-template-columns: 1fr; }.architecture { grid-template-columns: 1fr; gap: 8px; }.node:not(:last-child)::after { content: "↓"; right: 50%; top: auto; bottom: -17px; }.install { align-items: stretch; flex-direction: column; }.install code { white-space: normal; word-break: break-word; } footer { flex-direction: column; } }
+  </style>
+</head>
+<body>
+  <header><div class="wrap"><nav><a class="brand" href="#top"><span class="mark" aria-hidden="true"></span><span>ESP32 Agent</span></a><div class="navlinks"><a href="#features">Features</a><a href="#how">How it works</a><a href="#install">Install</a></div><a class="button" href="#install">Get started</a></nav></div></header>
+  <main id="top">
+    <div class="wrap"><section class="hero" style="border-top:0">
+      <div><div class="eyebrow">Natural language · MQTT · ESP32</div><h1>Your hardware,<br><span>in the loop.</span></h1><p class="lead">A local-first CLI agent and MCP server for controlling ESP32 devices, writing automation programs and inspecting sensors — from your terminal or the AI tools you already use.</p><div class="hero-actions"><a class="button" href="#install">Install the agent</a><a class="ghost" href="#how">See how it works ↓</a></div></div>
+      <div class="terminal" aria-label="Installation and command example"><div class="terminal-bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span style="margin-left:7px">esp32-agent — zsh</span></div><pre><span class="comment"># install once</span>
+<span class="prompt">$</span> <span class="cmd">curl -fsSL https://esp32agent.dev/install.sh | bash</span>
+
+<span class="comment"># talk to your board</span>
+<span class="prompt">$</span> <span class="cmd">esp32-agent</span>
+<span class="prompt">›</span> turn on GPIO 25 for five seconds
+<span style="color:var(--green-2)">✓ MQTT command acknowledged</span>
+<span class="prompt">›</span> show the BME280 temperature
+<span style="color:var(--amber)">24.7°C  ·  sensor online</span></pre></div>
+    </section></div>
+    <section id="features"><div class="wrap"><div class="section-head"><div class="eyebrow">One control layer</div><h2>Built for the gap between code and hardware.</h2><p>Keep firmware stable. Change behavior remotely. Give people and agents the same safe, observable tools.</p></div><div class="grid"><article class="card"><span class="number">01 / AGENT</span><h3>Command from the terminal</h3><p>Natural-language GPIO, PWM, ADC, I²C and automation programs with a scriptable CLI.</p></article><article class="card"><span class="number">02 / MCP</span><h3>Connect your AI tools</h3><p>Expose the same device functions to ChatGPT, Claude, Cursor or another MCP client.</p></article><article class="card"><span class="number">03 / RUNTIME</span><h3>Run without the chat</h3><p>Programs are validated, stored in ESP32 memory and keep running after the laptop is gone.</p></article></div></div></section>
+    <section id="how"><div class="wrap"><div class="section-head"><div class="eyebrow">Simple by design</div><h2>One firmware. Many ways to work.</h2></div><div class="architecture"><div class="node"><strong>CLI Agent</strong><small>Human commands</small></div><div class="node"><strong>MCP Server</strong><small>AI tools</small></div><div class="node"><strong>MQTT Broker</strong><small>Secure transport</small></div><div class="node"><strong>ESP32</strong><small>Native runtime</small></div></div><div class="checks" style="margin-top:32px"><div class="check"><b>Remote programs</b>Send JSON automation definitions over MQTT. No USB after setup.</div><div class="check"><b>User-selected buses</b>Choose SDA, SCL, device address and frequency per sensor.</div><div class="check"><b>Safe boundaries</b>Firmware and MCP validate pins, payloads, ownership and limits.</div><div class="check"><b>Observable actions</b>Every command can return a response, status and error.</div></div></div></section>
+    <section id="install"><div class="wrap"><div class="section-head"><div class="eyebrow">Start in one command</div><h2>Install the CLI on macOS or Linux.</h2><p>The installer creates an isolated Python environment and a global <code>esp32-agent</code> command. Configure your own MQTT credentials locally.</p></div><div class="install"><code id="install-command">curl -fsSL https://esp32agent.dev/install.sh | bash</code><button class="copy" type="button" id="copy-button">Copy</button></div><p style="color:var(--muted);font-size:.87rem;margin-top:14px">Requires Python 3.10+, Wi-Fi on the board and an MQTT broker. Review the script before piping it into a shell in production.</p></div></section>
+  </main>
+  <footer class="wrap"><span>© 2026 ESP32 Agent</span><span>Open source hardware control for humans and agents.</span></footer>
+  <script>document.getElementById('copy-button').addEventListener('click', async function(){const text=document.getElementById('install-command').textContent; await navigator.clipboard.writeText(text); const old=this.textContent; this.textContent='Copied'; setTimeout(()=>this.textContent=old,1400);});</script>
+</body>
+</html>
