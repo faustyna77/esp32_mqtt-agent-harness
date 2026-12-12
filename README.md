@@ -1,75 +1,299 @@
-# ESP32 MQTT AI Agent Harness
+# ESP32 Agent Harness
 
-ESP32 LED controller driven by a Python AI agent through MQTT. The agent uses an OpenRouter-compatible model to choose a command; the MQTT client delivers it to the ESP32 and waits for a correlated response.
+Programowanie wejść, wyjść i automatyzacji ESP32 językiem naturalnym — przez
+terminal lub aplikację webową, z wybranym modelem AI. Projekt open source,
+licencja **Apache 2.0**.
 
-## Components
+Firmware wykonawczy jest napisany w **C**, w jednym pliku **`src/main.c`**,
+na **ESP-IDF 6.1 / FreeRTOS**, dla **ESP32 DOIT DevKit V1**. Wgrywasz go raz.
+Kolejne programy to reguły i sekwencje JSON przesyłane przez MQTT/TLS.
+ESP32 wykonuje je samodzielnie, również po zamknięciu czatu i utracie sieci.
 
-- `src/main.cpp` — ESP32 firmware: Wi-Fi, TLS, MQTT, and LED control.
-- `include/secrets.example.h` — template for local Wi-Fi, MQTT, and CA-certificate configuration.
-- `agent/main.py` — interactive AI agent.
-- `agent/mqtt_client.py` — MQTT command/response client.
-- `agent/esp32_tools.py` — agent tools mapping to MQTT commands.
-
-## ESP32 setup
-
-1. Copy `include/secrets.example.h` to `include/secrets.h`.
-2. Fill in the Wi-Fi, MQTT broker, and CA certificate values locally.
-3. Build and upload:
-
-   ```sh
-   pio run --target upload
-   ```
-
-4. Watch startup and MQTT connection logs:
-
-   ```sh
-   pio device monitor --baud 115200
-   ```
-
-The firmware subscribes to `devices/esp32-001/commands` and responds on `devices/esp32-001/responses`. Supported actions are `led_on`, `led_off`, and `get_led_state`.
-
-## Python agent setup
-
-```sh
-cd agent
-python -m venv ../.venv
-source ../.venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
+```text
+Polecenie użytkownika → model AI → narzędzia harnessu → MQTT → runtime C na ESP32
+                            ↑                         ← stan / wyniki / błędy
 ```
 
-Set the OpenRouter and MQTT values in `agent/.env`, then run:
+## Szybki start po pobraniu
+
+Potrzebne są: Python 3.10+, ESP32, Wi-Fi i broker MQTT obsługujący TLS.
+Model musi obsługiwać wywoływanie narzędzi (tool calling).
+
+W katalogu rozpakowanego projektu:
 
 ```sh
-python main.py
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python configure.py --firmware
 ```
 
-Examples: `włącz LED`, `wyłącz LED`, `jaki jest stan LED`.
+Windows PowerShell: środowisko aktywujesz przez `.venv\Scripts\Activate.ps1`.
+Kreator pyta o model, klucz API, broker, identyfikator urządzenia, Wi-Fi
+i plik PEM certyfikatu CA brokera. Tworzy `agent/.env` i `include/secrets.h`.
+Gdy te pliki już istnieją, edytuj je bezpośrednio. Ich szablony to
+`agent/.env.example` oraz `include/secrets.example.h`.
 
-## GPIO controlled by the agent
-
-The agent can translate Polish natural-language requests into MQTT tool calls:
-
-- digital output: `ustaw GPIO 25 na wysoki przez 10 sekund`;
-- PWM output from `0` to `255`: `ustaw PWM 128 na GPIO 26 przez 5 sekund`;
-- digital input: `odczytaj przycisk z GPIO 34`;
-- analog ADC1 input from `0` to `4095`: `odczytaj wejście analogowe z GPIO 34`.
-
-Allowed output/PWM pins are `2, 4, 5, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33`. Allowed digital and analog input pins are `32, 33, 34, 35, 36, 39`. Timed digital outputs return to LOW and timed PWM outputs return to `0`; duration is limited to 3600 seconds. The firmware validates pins and durations independently of the LLM.
-
-The current PWM tool is for LEDs or motor-driver inputs. A servo needs a separate 50 Hz servo-specific command and power wiring; do not attach it directly to ESP32 3.3 V power.
-
-## Web chat and Render
-
-Run the Gradio chat locally from the repository root:
+Jednorazowo zbuduj i wgraj firmware:
 
 ```sh
-pip install -r requirements.txt
+pio run --target upload
+pio device monitor --baud 115200
+```
+
+Urządzenie łączy się z Wi-Fi, synchronizuje czas NTP i uruchamia MQTT/TLS.
+Monitor zamknij przez Ctrl+C. Sprawdź połączenie i uruchom agenta:
+
+```sh
+python esp32_agent.py --doctor
+python esp32_agent.py
+```
+
+Przykłady poleceń:
+
+- „Migaj diodą na GPIO 2 co pół sekundy, również po restarcie”.
+- „Gdy GPIO 34 przejdzie z 0 na 1, włącz GPIO 25 na pięć sekund”.
+- „Gdy ADC na GPIO 34 przekroczy 2000, ustaw PWM 128 na GPIO 26; w przeciwnym razie 0”.
+- „Pokaż zapisane programy i ostatnie odczyty wejść”.
+- „Zatrzymaj program blink”.
+
+Firmware obsługujący protokół 2 jest wymagany do programów. Starszą wersję
+firmware trzeba zaktualizować jednorazowo; późniejsze zmiany reguł nie wymagają USB.
+
+Model korzystania i pełny katalog scenariuszy znajduje się w
+[`docs/use-cases.md`](docs/use-cases.md). Dokument rozdziela funkcje dostępne przez
+CLI/Gradio, MCP, tracker i firmware oraz opisuje błędy i wymagane potwierdzenia.
+
+## Tracker API (MVP)
+
+Pierwszy etap trackera znajduje się w `tracker/`. To osobny backend FastAPI z
+bazą SQLite, niezależny od Gradio i MCP.
+
+Uruchomienie lokalne:
+
+```sh
+.venv/bin/python -m pip install -r tracker/requirements.txt
+TRACKER_DB_PATH=tracker.sqlite3 .venv/bin/python -m tracker.server
+```
+
+API działa pod `http://127.0.0.1:8000` i udostępnia:
+
+- `GET /health`
+- `GET /api/devices`
+- `POST /api/devices`
+- `GET /api/devices/{device_id}`
+- `POST /api/devices/{device_id}/commands`
+- `GET /api/devices/{device_id}/commands`
+- `DELETE /api/devices/{device_id}`
+
+Firmware publikuje na `devices/{device_id}/heartbeat` co 30 sekund (pierwszy
+heartbeat po około sekundzie od połączenia MQTT). Tracker nasłuchuje heartbeatów
+i odpowiedzi na `devices/+/responses`; status zmienia na `online`, a po 90 sekundach
+bez heartbeatów na `offline`.
+
+Aby włączyć listener MQTT trackera, ustaw bezpiecznie w środowisku:
+
+```sh
+export TRACKER_MQTT_ENABLED=1
+export TRACKER_MQTT_HOST=mqtt.example.com
+export TRACKER_MQTT_PORT=8883
+export TRACKER_MQTT_USERNAME=...
+export TRACKER_MQTT_PASSWORD=...
+export TRACKER_MQTT_CA_FILE=/path/to/ca.pem
+```
+
+Historia komend jest zapisywana w SQLite w tabeli `command_history`; integracja
+wysyłająca komendy powinna najpierw użyć `record_command`, a odpowiedź ESP32
+z tym samym `command_id` zamyka wpis jako `completed` albo `failed`.
+
+Agent może automatycznie rejestrować komendy i odpowiedzi, gdy ustawisz:
+
+```sh
+export TRACKER_URL=http://127.0.0.1:8000
+```
+
+Połączenie z trackerem jest opcjonalne; niedostępny tracker nie blokuje sterowania
+ESP32 przez MQTT.
+
+
+Landing page source is in `site/index.html`. After hosting `site/` at the product
+-domain and `install.sh` at `/install.sh`, the intended installation command is:
+
+```sh
+curl -fsSL https://esp32agent.dev/install.sh | bash
+```
+
+The installer supports macOS/Linux with Python 3.10+, downloads the tagged source
+archive from the GitHub repository, creates an isolated virtual environment and
+installs the `esp32-agent` wrapper into `~/.local/bin`. MQTT credentials remain
+local; the installer does not ask for or print them.
+
+## MCP server
+
+Projekt udostępnia te same narzędzia ESP32 przez standard MCP. Serwer MCP jest
+adapterem: nie zastępuje harnessu ani MQTT, tylko wywołuje funkcje z
+`agent/esp32_tools.py`.
+
+Po instalacji zależności uruchom go przez transport `stdio`:
+
+```sh
+.venv/bin/python mcp_server.py
+```
+
+W kliencie MCP skonfiguruj lokalny serwer, wskazując absolutną ścieżkę do
+`mcp_server.py` oraz interpreter z `.venv`, na przykład:
+
+```json
+{
+  "mcpServers": {
+    "esp32-agent": {
+      "command": "/ścieżka/do/projektu/.venv/bin/python",
+      "args": ["/ścieżka/do/projektu/mcp_server.py"]
+    }
+  }
+}
+```
+
+Serwer udostępnia `get_device_info`, `get_led_state`, `turn_led_on`,
+`turn_led_off`, `set_digital_output`, `read_digital_input`,
+`read_analog_input`, `set_pwm_output`, `i2c_read`, `i2c_write` i
+`read_bme280_temperature`. Narzędzia I²C przyjmują `sda_pin`, `scl_pin`,
+7-bitowy `address`, numer rejestru oraz dane lub długość odczytu. Narzędzie BME280
+wykorzystuje tę samą konfigurację pinów i zwraca skompensowaną temperaturę.
+Piny i częstotliwość są walidowane po stronie MCP i firmware; użytkownik może
+wybrać inną konfigurację dla każdego urządzenia.
+Operacje sterujące wykonują rzeczywiste polecenia MQTT, więc najpierw podłącz testowe
+ESP32 i skonfiguruj `agent/.env`.
+
+
+W `agent/.env` ustaw `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`, opcjonalnie
+`LLM_BASE_URL`. Dostawcy: `openrouter`, `openai`, `ollama`, `custom`.
+Ollama domyślnie używa `http://localhost:11434/v1`; podaj nazwę lokalnie
+zainstalowanego modelu z obsługą narzędzi. `custom` wymaga adresu API zgodnego
+z OpenAI Chat Completions. Dostępność i opłaty za modele zależą od dostawcy.
+Dotychczasowe `OPENROUTER_MODEL` i `OPENROUTER_API_KEY` są nadal obsługiwane.
+
+```sh
+python esp32_agent.py --prompt "Pokaż programy"
+python esp32_agent.py --resume
 python app.py
 ```
 
-For the guided free Render deployment, start Hermes in this repository and run `/esp32-agent-render-deploy`. Student instructions are in `STUDENT_RENDER_DEPLOYMENT.md`.
+Czat webowy: `http://127.0.0.1:7860`. Każda sesja przeglądarki ma własną
+historię, łącznie z wynikami narzędzi. CLI zapisuje rozmowę w
+`.sessions/terminal.json`; `/reset` rozpoczyna nową. `--session ścieżka`
+wybiera inny plik. Aplikację można hostować na serwerze z dostępem do brokera;
+ustaw wtedy `HOST=0.0.0.0` i odpowiedni `PORT`.
 
-## Security
+## Narzędzia harnessu
 
-Never commit `include/secrets.h`, `.env` files, certificates, or private keys. They are excluded by `.gitignore`; only the example configuration files belong in the repository.
+- `get_device_info` — wersja protokołu, piny i limity urządzenia.
+- `save_program`, `get_program`, `list_programs` — trwałe definicje programów.
+- `start_program`, `stop_program`, `delete_program` — zarządzanie wykonaniem.
+- `get_program_status` — stan sekwencji, ostatnie odczyty wejść i błędy.
+- `turn_led_on`, `turn_led_off`, `get_led_state`, `set_digital_output`,
+  `read_digital_input`, `read_analog_input`, `set_pwm_output` — pojedyncze operacje.
+
+Harness waliduje argumenty, wykonuje narzędzia i zwraca wyniki do modelu.
+Firmware niezależnie waliduje definicje i obsługuje czas na urządzeniu.
+
+## Format programu i wykonanie
+
+Przykłady gotowych definicji są w `examples/`: `blink.json`, `input-pulse.json`,
+`adc-pwm.json`. Tych samych plików używają testy C i Python.
+
+```json
+{
+  "name": "blink",
+  "autostart": true,
+  "repeat": 0,
+  "steps": [
+    {"action": "digital_write", "pin": 2, "state": "high"},
+    {"action": "wait", "milliseconds": 500},
+    {"action": "digital_write", "pin": 2, "state": "low"},
+    {"action": "wait", "milliseconds": 500}
+  ]
+}
+```
+
+Program ma `name` (1–32 znaków: litery ASCII, cyfry, `_`, `-`), opcjonalne
+`autostart` (domyślnie false), `repeat` (domyślnie 1) oraz `steps` i/lub `rules`.
+
+**Sekwencje:** kroki `digital_write`, `pwm_write`, `wait`. `repeat=0` powtarza
+sekwencję bez końca i wymaga co najmniej jednego `wait`. Dodatnie `repeat`
+określa liczbę przebiegów. Po ostatnim przebiegu `sequence_done=true`, ale
+program pozostaje uruchomiony, utrzymuje ostatnie wyjścia i nadal wykonuje reguły.
+
+**Reguły:** `input` = digital/analog, `pin`, `operator` = eq/gt/lt, `value`,
+`output_pin`, `output` = digital/pwm, `on_value`, `off_value`, `mode`.
+
+- `level`: spełniony warunek ustawia `on_value`, niespełniony `off_value`,
+  także przy pierwszym odczycie.
+- `rising`: przejście warunku z fałszu na prawdę uruchamia impuls o długości
+  `duration_ms`. Po nim ustawiane jest `off_value`. Stan wysoki przy starcie
+  nie wyzwala impulsu. Kolejne zbocze podczas impulsu przedłuża go.
+- Cyfrowe wartości to 0/1; ADC to surowe 0–4095, nie temperatura ani napięcie;
+  PWM to 0–255 przy 5 kHz. GPIO 34–39 wymagają zewnętrznego podciągania,
+  jeśli wejście ma być podciągane.
+
+**Zarządzanie:** `save_program` zapisuje w NVS i nie uruchamia programu.
+`start_program` uruchamia go; ponowne wywołanie działającego programu go nie restartuje.
+`stop_program` ustawia wszystkie jego wyjścia na LOW i zwalnia kanały PWM.
+Przed zmianą lub usunięciem programu trzeba go zatrzymać.
+`autostart=true` przywraca wykonanie po restarcie, od początku sekwencji.
+Samo zatrzymanie nie wyłącza autostartu — zmień definicję, aby go wyłączyć.
+
+Uruchomione programy rezerwują swoje wejścia i wyjścia. Nie mogą współdzielić
+pinów między sobą ani z ręcznymi operacjami I/O. Reguły i sekwencja wewnątrz
+programu mają odrębne wyjścia. Błąd sterownika zatrzymuje program i wyłącza
+jego wyjścia; błąd jest widoczny w statusie. Wyłączanie jest ponawiane, jeśli
+sterownik zwraca błąd.
+
+### Limity pierwszej wersji
+
+- 4 zapisane programy, do 32 kroków i 8 reguł każdy.
+- Definicja do 3072 bajtów JSON, wiadomość MQTT do 4096 bajtów.
+- `wait` i `duration_ms`: 20–3 600 000 ms; `repeat`: 0–1 000 000.
+- Próbkowanie warunków co około 20 ms; nie jest to precyzyjny rejestrator szybkich zboczy.
+- Wyjścia: `2,4,5,16,17,18,19,21,22,23,25,26,27,32,33`.
+- Wejścia cyfrowe/ADC1: `32,33,34,35,36,39`.
+- Do 8 kanałów PWM łącznie. Odrębny task publikuje odpowiedzi, więc
+  wykonanie programów nie czeka na MQTT. Zapis NVS może chwilowo opóźnić obsługę.
+
+## Protokół i konfiguracja urządzenia
+
+Polecenia: `devices/<device_id>/commands`; odpowiedzi:
+`devices/<device_id>/responses`. Korelacja przez `command_id`.
+`ESP32_DEVICE_ID` w `include/secrets.h` i `MQTT_DEVICE_ID` w `agent/.env`
+muszą być takie same (domyślnie `esp32-001`). Firmware weryfikuje CA brokera;
+Python używa systemowego magazynu CA lub `MQTT_CA_FILE`.
+
+Przykładowa wiadomość:
+
+```json
+{"command_id":"test-1","action":"start_program","name":"blink"}
+```
+
+Odpowiedź zawiera `success`, a przy błędzie `error`. `get_program` zwraca
+definicję i status; `get_program_status` status z ostatnimi odczytami reguł.
+Definicja programu w poleceniu `save_program` jest w polu `program`.
+
+## Testy i paczka do udostępniania
+
+```sh
+pio run
+python3 tests/run_firmware_tests.py
+python -m unittest discover -s tests -p 'test_*.py' -v
+python tools/package_release.py
+```
+
+Paczka: `dist/esp32-agent-harness.zip`, obok suma SHA-256. Zawiera źródła,
+szablony konfiguracji, przykłady i testy, według jawnej listy plików.
+Nie zawiera lokalnych haseł, kluczy, sesji rozmów ani skompilowanego firmware
+z zaszytymi danymi Wi-Fi. Pliki `include/secrets.h` i `agent/.env` są lokalne.
+
+Testy firmware kompilują rzeczywisty kod `main.c` jako C11, z symulowanym
+sprzętem, zegarem i pamięcią. Sprawdzają sekwencje, warunki, impulsy,
+konflikty pinów, zapis i odtwarzanie po restarcie oraz błędy sterowników.
+Testy harnessu symulują odpowiedzi modelu i MQTT. Próba na fizycznym ESP32
+wymaga wgrania firmware i skonfigurowanego brokera oraz modelu.
