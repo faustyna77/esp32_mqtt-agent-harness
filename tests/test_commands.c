@@ -122,7 +122,21 @@ static cJSON *run(const char *payload, bool success) {
     return response;
 }
 
+static void test_form_value(void) {
+    const char *body = "wifi_ssid=Dom+2&wifi_pass=a%40b%21%23%26%3D%2B+c&mqtt_user=&bad=%4&nul=a%00b";
+    char out[16];
+    assert(form_value(body, "wifi_ssid", out, sizeof(out)) && !strcmp(out, "Dom 2"));
+    assert(form_value(body, "wifi_pass", out, sizeof(out)) && !strcmp(out, "a@b!#&=+ c"));
+    assert(form_value(body, "mqtt_user", out, sizeof(out)) && !strcmp(out, ""));
+    assert(!form_value(body, "ssid", out, sizeof(out)));
+    assert(!form_value(body, "bad", out, sizeof(out)));
+    assert(!form_value(body, "nul", out, sizeof(out)));
+    assert(!form_value(body, "wifi_ssid", out, 5));
+    assert(form_value(body, "wifi_ssid", out, 6));
+}
+
 int main(void) {
+    test_form_value();
     cJSON *result = run("{\"command_id\":\"abc-123\",\"action\":\"led_on\"}", true);
     assert(!strcmp(cJSON_GetObjectItem(result, "command_id")->valuestring, "abc-123"));
     assert(!strcmp(cJSON_GetObjectItem(result, "led")->valuestring, "on"));

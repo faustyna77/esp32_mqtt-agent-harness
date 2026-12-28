@@ -8,6 +8,7 @@
 #include <string.h>
 #include <time.h>
 #include "cJSON.h"
+#include "form_decode.h"
 
 enum {
     LED_PIN = 2,
@@ -1093,7 +1094,7 @@ static void mqtt_event(void *argument, esp_event_base_t base, int32_t id, void *
 static DeviceConfig device_config;
 
 static void copy_config_value(char *target, size_t target_size, const char *value) {
-    if (!value || !value[0]) return;
+    if (!value) return;
     snprintf(target, target_size, "%s", value);
 }
 
@@ -1177,6 +1178,55 @@ static void confirm_pending_config(void) {
 
 static httpd_handle_t provisioning_server;
 
+enum {
+    BOOT_BUTTON_PIN = 0,
+    BOOT_HOLD_MS = 3000,
+    PORTAL_TIMEOUT_MS = 10 * 60 * 1000,
+};
+
+// The portal is entered through a restart so that it always starts from a clean Wi-Fi driver.
+static void restart_into_portal(void) {
+    nvs_handle_t handle;
+    if (nvs_open("config", NVS_READWRITE, &handle) == ESP_OK) {
+        nvs_set_u8(handle, "portal", 1);
+        nvs_commit(handle);
+        nvs_close(handle);
+    }
+    esp_restart();
+}
+
+static bool take_portal_request(void) {
+    nvs_handle_t handle;
+    if (nvs_open("config", NVS_READWRITE, &handle) != ESP_OK) return false;
+    uint8_t requested = 0;
+    if (nvs_get_u8(handle, "portal", &requested) == ESP_OK) {
+        nvs_erase_key(handle, "portal");
+        nvs_commit(handle);
+    }
+    nvs_close(handle);
+    return requested != 0;
+}
+
+static void boot_button_task(void *argument) {
+    (void)argument;
+    const gpio_config_t button = {
+        .pin_bit_mask = 1ULL << BOOT_BUTTON_PIN,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+    };
+    ESP_ERROR_CHECK(gpio_config(&button));
+    int held_ms = 0;
+    for (;;) {
+        held_ms = gpio_get_level(BOOT_BUTTON_PIN) == 0 ? held_ms + 100 : 0;
+        if (held_ms >= BOOT_HOLD_MS) {
+            ESP_LOGI(TAG, "Przycisk BOOT: pusc, aby otworzyc portal konfiguracji");
+            while (gpio_get_level(BOOT_BUTTON_PIN) == 0) vTaskDelay(pdMS_TO_TICKS(100));
+            restart_into_portal();
+        }
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+}
+
 static esp_err_t provisioning_page(httpd_req_t *request) {
     const char *html = "<!doctype html><html><meta charset='utf-8'><title>ESP32 provisioning</title>"
         "<h1>ESP32 konfiguracja</h1><form method='post' action='/save'>"
@@ -1191,21 +1241,30 @@ static esp_err_t provisioning_page(httpd_req_t *request) {
 }
 
 static esp_err_t provisioning_save(httpd_req_t *request) {
-    char body[768] = {0};
-    int received = httpd_req_recv(request, body, sizeof(body) - 1);
-    if (received <= 0) return ESP_FAIL;
-    body[received] = '\0';
-    char ssid[33] = {0}, wifi_pass[65] = {0}, host[128] = {0};
-    char user[64] = {0}, pass[64] = {0}, port_text[8] = {0};
-    if (httpd_query_key_value(body, "wifi_ssid", ssid, sizeof(ssid)) != ESP_OK
-        || httpd_query_key_value(body, "wifi_pass", wifi_pass, sizeof(wifi_pass)) != ESP_OK
-        || httpd_query_key_value(body, "mqtt_host", host, sizeof(host)) != ESP_OK
-        || httpd_query_key_value(body, "mqtt_port", port_text, sizeof(port_text)) != ESP_OK) {
-        httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Brak wymaganych pol");
+    // Static: only the single HTTP server task runs this handler. Encoded values may be 3x longer.
+    static char body[1536];
+    if (request->content_len == 0 || request->content_len >= sizeof(body)) {
+        httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Niepoprawny rozmiar formularza");
         return ESP_OK;
     }
-    httpd_query_key_value(body, "mqtt_user", user, sizeof(user));
-    httpd_query_key_value(body, "mqtt_pass", pass, sizeof(pass));
+    size_t total = 0;
+    while (total < request->content_len) {
+        int received = httpd_req_recv(request, body + total, request->content_len - total);
+        if (received <= 0) return ESP_FAIL;
+        total += (size_t)received;
+    }
+    body[total] = '\0';
+    char ssid[33] = {0}, wifi_pass[65] = {0}, host[128] = {0};
+    char user[64] = {0}, pass[64] = {0}, port_text[8] = {0};
+    if (!form_value(body, "wifi_ssid", ssid, sizeof(ssid))
+        || !form_value(body, "wifi_pass", wifi_pass, sizeof(wifi_pass))
+        || !form_value(body, "mqtt_host", host, sizeof(host))
+        || !form_value(body, "mqtt_port", port_text, sizeof(port_text))
+        || !form_value(body, "mqtt_user", user, sizeof(user))
+        || !form_value(body, "mqtt_pass", pass, sizeof(pass))) {
+        httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Brak pola albo za dluga wartosc");
+        return ESP_OK;
+    }
     char *end = NULL;
     long port = strtol(port_text, &end, 10);
     if (!ssid[0] || !host[0] || *end != '\0' || port < 1 || port > 65535) {
@@ -1227,6 +1286,12 @@ static void start_provisioning_portal(void) {
     snprintf((char *)ap.ap.ssid, sizeof(ap.ap.ssid), "ESP32-Agent-%s", ESP32_DEVICE_ID);
     ap.ap.ssid_len = strlen((char *)ap.ap.ssid);
     ap.ap.authmode = WIFI_AUTH_OPEN;
+#ifdef PROVISIONING_AP_PASSWORD
+    _Static_assert(sizeof(PROVISIONING_AP_PASSWORD) >= 9 && sizeof(PROVISIONING_AP_PASSWORD) <= 64,
+                   "PROVISIONING_AP_PASSWORD: 8-63 znaki");
+    memcpy(ap.ap.password, PROVISIONING_AP_PASSWORD, sizeof(PROVISIONING_AP_PASSWORD));
+    ap.ap.authmode = WIFI_AUTH_WPA2_PSK;
+#endif
     ap.ap.max_connection = 2;
     ESP_ERROR_CHECK(esp_netif_create_default_wifi_ap() ? ESP_OK : ESP_ERR_NO_MEM);
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
@@ -1258,10 +1323,19 @@ void app_main(void) {
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     ESP_ERROR_CHECK(esp_netif_create_default_wifi_sta() ? ESP_OK : ESP_ERR_NO_MEM);
+    bool portal_requested = take_portal_request();
+    ESP_ERROR_CHECK(xTaskCreate(boot_button_task, "boot-button", 3072, NULL, 2, NULL) == pdPASS
+                    ? ESP_OK : ESP_ERR_NO_MEM);
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&init));
-    if (!strcmp(device_config.wifi_ssid, "TWOJA_SIEC_WIFI")) {
+    bool unconfigured = !strcmp(device_config.wifi_ssid, "TWOJA_SIEC_WIFI");
+    if (unconfigured || portal_requested) {
         start_provisioning_portal();
+        if (!unconfigured) {
+            // Nobody saved a new configuration: go back to the stored one.
+            vTaskDelay(pdMS_TO_TICKS(PORTAL_TIMEOUT_MS));
+            esp_restart();
+        }
         return;
     }
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_event, NULL));
@@ -1282,8 +1356,18 @@ void app_main(void) {
     EventBits_t connected = xEventGroupWaitBits(network_events, WIFI_CONNECTED, pdFALSE, pdTRUE,
                                                  pdMS_TO_TICKS(30000));
     if (!(connected & WIFI_CONNECTED)) {
-        if (device_config.pending) rollback_pending_config();
+        if (device_config.pending) {
+            // The restored configuration gets its own attempt before the portal opens.
+            rollback_pending_config();
+            esp_restart();
+        }
+#ifdef PROVISIONING_AP_PASSWORD
+        restart_into_portal();
+#else
+        // Never expose an open portal on a configured device because Wi-Fi dropped:
+        // without a password only the BOOT button opens it.
         esp_restart();
+#endif
     }
 
     esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");

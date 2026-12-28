@@ -2,6 +2,10 @@
 
 #define ESP32_DEVICE_ID "esp32-001"
 
+// Haslo sieci portalu konfiguracji (8-63 znaki). Bez niego siec jest otwarta,
+// a portal nie otwiera sie sam po utracie Wi-Fi (tylko przycisk BOOT).
+// #define PROVISIONING_AP_PASSWORD "zmien-to-haslo"
+
 // Dane sieci Wi-Fi
 static const char WIFI_SSID[] = "TWOJA_SIEC_WIFI";
 static const char WIFI_PASSWORD[] = "TWOJE_HASLO_WIFI";

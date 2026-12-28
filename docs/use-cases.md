@@ -30,7 +30,12 @@ Operacje zmieniające stan fizyczny powinny wymagać potwierdzenia użytkownika.
 **Cel:** skonfigurować urządzenie bez kompilowania firmware z danymi klienta.
 
 1. Wgraj firmware przez USB.
-2. Jeśli brak poprawnego SSID w NVS, ESP32 tworzy otwartą sieć `ESP32-Agent-{device_id}`.
+2. ESP32 tworzy sieć `ESP32-Agent-{device_id}`, gdy:
+   - nie ma konfiguracji (SSID to `TWOJA_SIEC_WIFI` i NVS jest puste),
+   - przez 30 s nie może połączyć się z zapisanym Wi‑Fi (tylko gdy ustawiono `PROVISIONING_AP_PASSWORD`; bez hasła ponawia połączenie),
+   - przytrzymasz przycisk BOOT przez 3 s podczas działania i go puścisz.
+
+   Sieć jest otwarta, chyba że w `secrets.h` ustawiono `PROVISIONING_AP_PASSWORD`. W dwóch ostatnich przypadkach portal po 10 minutach zamyka się restartem i urządzenie wraca do zapisanej konfiguracji. Nie przytrzymuj BOOT przy włączaniu zasilania, bo ESP32 wejdzie w tryb wgrywania.
 3. Połącz telefon/laptop z AP.
 4. Otwórz `http://192.168.4.1`.
 5. Wpisz SSID/hasło Wi‑Fi i host/port/użytkownika/hasło MQTT.
@@ -254,4 +259,4 @@ MCP jest adapterem do istniejącego agenta Python. Nie łączy się bezpośredni
 
 ## 11. Granice obecnego MVP
 
-Poza bieżącym zakresem pozostają: fizyczny test provisioning na urządzeniu, zabezpieczenie hasłem SoftAP, pełne konta użytkowników, role i multi-tenancy, rotacja poświadczeń, podpisywanie obrazów OTA, certyfikat klienta per ESP32, rate limiting i produkcyjny audyt administracyjny.
+Poza bieżącym zakresem pozostają: fizyczny test provisioning na urządzeniu, domyślne hasło SoftAP, pełne konta użytkowników, role i multi-tenancy, rotacja poświadczeń, podpisywanie obrazów OTA, certyfikat klienta per ESP32, rate limiting i produkcyjny audyt administracyjny.

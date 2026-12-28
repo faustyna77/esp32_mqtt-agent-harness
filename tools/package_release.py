@@ -9,7 +9,7 @@ FILES = [
     "CMakeLists.txt", "sdkconfig.defaults", "dependencies.lock", "app.py",
     "configure.py", "esp32_agent.py", "include/secrets.example.h", "agent/.env.example",
 ]
-PATTERNS = ["src/*.c", "src/CMakeLists.txt", "src/idf_component.yml", "agent/*.py",
+PATTERNS = ["src/*.c", "src/*.h", "src/CMakeLists.txt", "src/idf_component.yml", "agent/*.py",
             "agent/requirements.txt", "examples/*.json", "tests/*.py", "tests/*.c", "tools/*.py"]
 
 
