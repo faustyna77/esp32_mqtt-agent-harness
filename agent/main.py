@@ -121,7 +121,7 @@ def print_help():
 
 def main():
     """Główna pętla terminalowa agenta."""
-    import agent  # dostęp do modułów wewnątrz pakietu
+    from agent import ESP32Agent
     from config import model_config
     from esp32_tools import get_device_info
 
@@ -167,7 +167,6 @@ def main():
         return
 
     if args.prompt:
-        from agent import ESP32Agent
         a = ESP32Agent(on_event=tool_event)
         result = a.chat(args.prompt)
         print(format_assistant_output(result))
@@ -198,10 +197,8 @@ def main():
                 break
 
             if text == "/reset":
-                from agent import ESP32Agent
                 messages = None
-                agent = ESP32Agent(on_event=tool_event)
-                save_session(args.session, agent.messages)
+                save_session(args.session, ESP32Agent(on_event=tool_event).messages)
                 print("Rozmowa zresetowana.")
                 continue
 
@@ -218,9 +215,9 @@ def main():
             # Zwykłe polecenie do agenta
             if text:
                 # Pokaż, że agent "myśli" (wyświetlaj wywołania narzędzi)
-                agent = agent.ESP32Agent(messages=messages, on_event=tool_event)
-                result = agent.chat(text)
-                messages = agent.messages
+                session = ESP32Agent(messages=messages, on_event=tool_event)
+                result = session.chat(text)
+                messages = session.messages
                 print()
                 print(format_assistant_output(result))
                 print()
