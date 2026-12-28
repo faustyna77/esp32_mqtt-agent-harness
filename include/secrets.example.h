@@ -1,5 +1,6 @@
 #pragma once
 
+// Bez tej linii identyfikator powstaje z adresu MAC, np. esp32-a1b2c3.
 #define ESP32_DEVICE_ID "esp32-001"
 
 // Haslo sieci portalu konfiguracji (8-63 znaki). Bez niego siec jest otwarta,

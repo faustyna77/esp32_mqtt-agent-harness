@@ -122,6 +122,20 @@ static cJSON *run(const char *payload, bool success) {
     return response;
 }
 
+static void test_parse_device_config(void) {
+    DeviceConfig config;
+    assert(parse_device_config("{\"wifi_ssid\":\"Dom\",\"wifi_password\":\"a b\","
+                               "\"mqtt_host\":\"broker\",\"mqtt_port\":8883}", &config));
+    assert(!strcmp(config.wifi_ssid, "Dom") && !strcmp(config.wifi_password, "a b"));
+    assert(!strcmp(config.mqtt_user, "") && config.mqtt_port == 8883);
+    assert(!parse_device_config("{\"wifi_ssid\":\"\",\"mqtt_host\":\"b\",\"mqtt_port\":1}", &config));
+    assert(!parse_device_config("{\"wifi_ssid\":\"a\",\"mqtt_host\":\"b\",\"mqtt_port\":70000}", &config));
+    assert(!parse_device_config("{\"wifi_ssid\":\"a\",\"mqtt_host\":\"b\"}", &config));
+    assert(!parse_device_config("{\"wifi_ssid\":\"123456789012345678901234567890123\","
+                               "\"mqtt_host\":\"b\",\"mqtt_port\":1}", &config));
+    assert(!parse_device_config("not json", &config));
+}
+
 static void test_form_value(void) {
     const char *body = "wifi_ssid=Dom+2&wifi_pass=a%40b%21%23%26%3D%2B+c&mqtt_user=&bad=%4&nul=a%00b";
     char out[16];
@@ -137,6 +151,7 @@ static void test_form_value(void) {
 
 int main(void) {
     test_form_value();
+    test_parse_device_config();
     cJSON *result = run("{\"command_id\":\"abc-123\",\"action\":\"led_on\"}", true);
     assert(!strcmp(cJSON_GetObjectItem(result, "command_id")->valuestring, "abc-123"));
     assert(!strcmp(cJSON_GetObjectItem(result, "led")->valuestring, "on"));

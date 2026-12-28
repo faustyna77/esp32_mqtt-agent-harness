@@ -32,3 +32,6 @@ build/
 sdkconfig.old
 .sessions/
 dist/
+firmware/
+sdkconfig.universal
+*.sqlite3

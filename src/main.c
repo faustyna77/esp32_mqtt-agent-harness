@@ -62,9 +62,6 @@ static int64_t runtime_milliseconds(void);
 static bool store_program(int slot, const char *json);
 static char *load_program(int slot);
 
-// Host protocol tests replace only hardware and omit ESP-IDF startup/networking.
-#ifndef FIRMWARE_COMMAND_TEST
-
 typedef struct {
     char wifi_ssid[33];
     char wifi_password[65];
@@ -74,6 +71,41 @@ typedef struct {
     int mqtt_port;
     bool pending;
 } DeviceConfig;
+
+static bool config_string(const cJSON *json, const char *name, char *target, size_t size,
+                          bool required) {
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(json, name);
+    if (!item) {
+        target[0] = '\0';
+        return !required;
+    }
+    if (!cJSON_IsString(item) || strlen(item->valuestring) >= size) return false;
+    if (required && !item->valuestring[0]) return false;
+    strcpy(target, item->valuestring);
+    return true;
+}
+
+// Payload of the USB "@config" line.
+static bool parse_device_config(const char *text, DeviceConfig *config) {
+    cJSON *json = cJSON_Parse(text);
+    if (!json) return false;
+    const cJSON *port = cJSON_GetObjectItemCaseSensitive(json, "mqtt_port");
+    bool ok = config_string(json, "wifi_ssid", config->wifi_ssid, sizeof(config->wifi_ssid), true)
+        && config_string(json, "wifi_password", config->wifi_password,
+                         sizeof(config->wifi_password), false)
+        && config_string(json, "mqtt_host", config->mqtt_host, sizeof(config->mqtt_host), true)
+        && config_string(json, "mqtt_user", config->mqtt_user, sizeof(config->mqtt_user), false)
+        && config_string(json, "mqtt_pass", config->mqtt_pass, sizeof(config->mqtt_pass), false)
+        && cJSON_IsNumber(port) && port->valuedouble >= 1 && port->valuedouble <= 65535
+        && port->valuedouble == (int)port->valuedouble;
+    config->mqtt_port = ok ? port->valueint : 0;
+    config->pending = false;
+    cJSON_Delete(json);
+    return ok;
+}
+
+// Host protocol tests replace only hardware and omit ESP-IDF startup/networking.
+#ifndef FIRMWARE_COMMAND_TEST
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
@@ -95,30 +127,40 @@ typedef struct {
 #include "nvs_flash.h"
 #include "nvs.h"
 
-#if __has_include("secrets.h")
+#include "driver/uart.h"
+#include "esp_crt_bundle.h"
+#include "esp_mac.h"
+
+// Without include/secrets.h (or with -DUNIVERSAL_FIRMWARE) one image serves every board:
+// Wi-Fi and MQTT arrive over USB or the portal and TLS uses the public CA bundle.
+#if !defined(UNIVERSAL_FIRMWARE) && __has_include("secrets.h")
 #include "secrets.h"
 #else
-#include "secrets.example.h"
-#endif
-
-#ifndef ESP32_DEVICE_ID
-#define ESP32_DEVICE_ID "esp32-001"
+#define UNIVERSAL_BUILD 1
+static const char WIFI_SSID[] = "";
+static const char WIFI_PASSWORD[] = "";
+static const char MQTT_HOST[] = "";
+static const int MQTT_PORT = 8883;
+static const char MQTT_USER[] = "";
+static const char MQTT_PASS[] = "";
 #endif
 
 static const char TAG[] = "esp32-agent";
-static const char COMMAND_TOPIC[] = "devices/" ESP32_DEVICE_ID "/commands";
-static const char RESPONSE_TOPIC[] = "devices/" ESP32_DEVICE_ID "/responses";
-static const char HEARTBEAT_TOPIC[] = "devices/" ESP32_DEVICE_ID "/heartbeat";
+static char command_topic[64];
+static char response_topic[64];
+static char heartbeat_topic[64];
 static const EventBits_t WIFI_CONNECTED = BIT0;
 
 typedef struct {
     size_t length;
+    bool from_usb;
     char data[MAX_PAYLOAD + 1];
 } Message;
 
 static EventGroupHandle_t network_events;
 static QueueHandle_t commands;
 static QueueHandle_t responses;
+static QueueHandle_t usb_responses;
 static volatile bool mqtt_connected;
 static int pwm_pins[CHANNEL_COUNT] = {-1, -1, -1, -1, -1, -1, -1, -1};
 static adc_oneshot_unit_handle_t adc;
@@ -353,9 +395,8 @@ static char *load_program(int slot) {
 }
 #endif
 
-#ifndef ESP32_DEVICE_ID
-#define ESP32_DEVICE_ID "esp32-001"
-#endif
+// Replaced at startup by the configured or MAC derived identifier.
+static char device_id[33] = "esp32-001";
 
 static const char *string_field(const cJSON *object, const char *name) {
     const cJSON *item = cJSON_GetObjectItemCaseSensitive(object, name);
@@ -742,7 +783,7 @@ static cJSON *program_status(const Program *program) {
 static bool handle_program_command(const cJSON *command, cJSON *response, const char **error) {
     const char *action = string_field(command, "action");
     if (!strcmp(action, "get_device_info")) {
-        cJSON_AddStringToObject(response, "device_id", ESP32_DEVICE_ID);
+        cJSON_AddStringToObject(response, "device_id", device_id);
         cJSON_AddNumberToObject(response, "protocol_version", 2);
         cJSON_AddStringToObject(response, "runtime", "native-c-rules");
         cJSON_AddItemToObject(response, "output_pins", cJSON_CreateIntArray(OUTPUT_PINS, sizeof(OUTPUT_PINS) / sizeof(OUTPUT_PINS[0])));
@@ -962,7 +1003,7 @@ static char *execute_command(const char *payload, size_t length) {
 static char *build_heartbeat_payload(int uptime_seconds, int wifi_rssi) {
     cJSON *heartbeat = cJSON_CreateObject();
     if (!heartbeat) return NULL;
-    cJSON_AddStringToObject(heartbeat, "device_id", ESP32_DEVICE_ID);
+    cJSON_AddStringToObject(heartbeat, "device_id", device_id);
     cJSON_AddNumberToObject(heartbeat, "protocol_version", 2);
     cJSON_AddNumberToObject(heartbeat, "uptime_seconds", uptime_seconds);
     cJSON_AddNumberToObject(heartbeat, "wifi_rssi", wifi_rssi);
@@ -983,6 +1024,12 @@ static void hardware_task(void *argument) {
         program_tick();
         if (xQueueReceive(commands, &message, pdMS_TO_TICKS(10)) != pdTRUE) continue;
         char *response = execute_command(message.data, message.length);
+        if (message.from_usb) {
+            // The USB task waits for exactly one answer and prints it itself,
+            // so the slow serial line never delays hardware deadlines.
+            xQueueSend(usb_responses, &response, portMAX_DELAY);
+            continue;
+        }
         if (!response) {
             ESP_LOGW(TAG, "Niepoprawny JSON lub brak pamieci");
             continue;
@@ -1005,7 +1052,7 @@ static void publisher_task(void *argument) {
     while (true) {
         if (xQueueReceive(responses, &message, portMAX_DELAY) == pdTRUE) {
             // Enqueue does not perform network I/O in the hardware task.
-            int id = esp_mqtt_client_enqueue(client, RESPONSE_TOPIC, message, 0, 1, 0, true);
+            int id = esp_mqtt_client_enqueue(client, response_topic, message, 0, 1, 0, true);
             if (id < 0) ESP_LOGW(TAG, "Nie mozna zakolejkowac odpowiedzi MQTT");
             else ESP_LOGI(TAG, "%s", message);
             cJSON_free(message);
@@ -1026,7 +1073,7 @@ static void heartbeat_task(void *argument) {
         int uptime = (int)(esp_timer_get_time() / 1000000LL);
         char *payload = build_heartbeat_payload(uptime, rssi);
         if (!payload) continue;
-        int id = esp_mqtt_client_enqueue(client, HEARTBEAT_TOPIC, payload, 0, 1, 0, false);
+        int id = esp_mqtt_client_enqueue(client, heartbeat_topic, payload, 0, 1, 0, false);
         if (id < 0) ESP_LOGW(TAG, "Nie mozna zakolejkowac heartbeat MQTT");
         cJSON_free(payload);
     }
@@ -1057,7 +1104,7 @@ static void mqtt_event(void *argument, esp_event_base_t base, int32_t id, void *
     if (id == MQTT_EVENT_CONNECTED) {
         mqtt_connected = true;
         ESP_LOGI(TAG, "MQTT polaczone");
-        if (esp_mqtt_client_subscribe(event->client, COMMAND_TOPIC, 0) < 0)
+        if (esp_mqtt_client_subscribe(event->client, command_topic, 0) < 0)
             ESP_LOGE(TAG, "Nie mozna wyslac subskrypcji");
     } else if (id == MQTT_EVENT_DISCONNECTED) {
         mqtt_connected = false;
@@ -1069,10 +1116,11 @@ static void mqtt_event(void *argument, esp_event_base_t base, int32_t id, void *
     } else if (id == MQTT_EVENT_DATA) {
         if (event->current_data_offset == 0) {
             received = 0;
-            accepting = event->topic_len == (int)strlen(COMMAND_TOPIC)
-                && event->topic && !memcmp(event->topic, COMMAND_TOPIC, event->topic_len)
+            accepting = event->topic_len == (int)strlen(command_topic)
+                && event->topic && !memcmp(event->topic, command_topic, event->topic_len)
                 && event->total_data_len > 0 && event->total_data_len <= MAX_PAYLOAD;
             if (accepting) incoming.length = (size_t)event->total_data_len;
+            incoming.from_usb = false;
         }
         if (!accepting) return;
         if (event->current_data_offset != (int)received
@@ -1283,7 +1331,7 @@ static esp_err_t provisioning_save(httpd_req_t *request) {
 
 static void start_provisioning_portal(void) {
     wifi_config_t ap = {0};
-    snprintf((char *)ap.ap.ssid, sizeof(ap.ap.ssid), "ESP32-Agent-%s", ESP32_DEVICE_ID);
+    snprintf((char *)ap.ap.ssid, sizeof(ap.ap.ssid), "ESP32-Agent-%.19s", device_id);
     ap.ap.ssid_len = strlen((char *)ap.ap.ssid);
     ap.ap.authmode = WIFI_AUTH_OPEN;
 #ifdef PROVISIONING_AP_PASSWORD
@@ -1306,6 +1354,96 @@ static void start_provisioning_portal(void) {
     ESP_LOGI(TAG, "Provisioning: polacz sie z AP %s i otworz http://192.168.4.1", ap.ap.ssid);
 }
 
+static void usb_reply(const char *json) {
+    printf("\n@res %s\n", json);
+    fflush(stdout);
+}
+
+static void usb_info(void) {
+    cJSON *info = cJSON_CreateObject();
+    if (!info) return;
+    cJSON_AddBoolToObject(info, "success", true);
+    cJSON_AddStringToObject(info, "type", "info");
+    cJSON_AddStringToObject(info, "device_id", device_id);
+    cJSON_AddNumberToObject(info, "protocol_version", 2);
+    cJSON_AddBoolToObject(info, "configured", device_config.wifi_ssid[0] != '\0');
+    cJSON_AddBoolToObject(info, "wifi_connected",
+                          (xEventGroupGetBits(network_events) & WIFI_CONNECTED) != 0);
+    cJSON_AddBoolToObject(info, "mqtt_connected", mqtt_connected);
+    cJSON_AddBoolToObject(info, "pending", device_config.pending);
+    char *text = cJSON_PrintUnformatted(info);
+    cJSON_Delete(info);
+    if (!text) return;
+    usb_reply(text);
+    cJSON_free(text);
+}
+
+static void usb_line(const char *line, size_t length) {
+    static Message message;
+    if (!strcmp(line, "@info")) {
+        usb_info();
+    } else if (!strncmp(line, "@cmd ", 5) && length - 5 <= MAX_PAYLOAD) {
+        message.length = length - 5;
+        message.from_usb = true;
+        memcpy(message.data, line + 5, message.length + 1);
+        char *response = NULL;
+        xQueueSend(commands, &message, portMAX_DELAY);
+        xQueueReceive(usb_responses, &response, portMAX_DELAY);
+        if (response) {
+            usb_reply(response);
+            cJSON_free(response);
+        } else {
+            usb_reply("{\"success\":false,\"error\":\"invalid command\"}");
+        }
+    } else if (!strncmp(line, "@config ", 8)) {
+        static DeviceConfig next;
+        if (!parse_device_config(line + 8, &next)
+            || save_pending_config(next.wifi_ssid, next.wifi_password, next.mqtt_host,
+                                   next.mqtt_port, next.mqtt_user, next.mqtt_pass) != ESP_OK) {
+            usb_reply("{\"success\":false,\"type\":\"config\",\"error\":\"invalid configuration\"}");
+            return;
+        }
+        usb_reply("{\"success\":true,\"type\":\"config\"}");
+        vTaskDelay(pdMS_TO_TICKS(500));
+        esp_restart();
+    }
+}
+
+// Line protocol on the programming port; other lines in either direction are ordinary logs.
+static void usb_task(void *argument) {
+    (void)argument;
+    static char line[MAX_PAYLOAD + 16];
+    size_t length = 0;
+    bool overflow = false;
+    for (;;) {
+        char c;
+        if (uart_read_bytes(UART_NUM_0, &c, 1, portMAX_DELAY) != 1) continue;
+        if (c == '\n' || c == '\r') {
+            line[length] = '\0';
+            if (length && !overflow) usb_line(line, length);
+            length = 0;
+            overflow = false;
+        } else if (length + 1 < sizeof(line)) {
+            line[length++] = c;
+        } else {
+            overflow = true;
+        }
+    }
+}
+
+static void set_device_identity(void) {
+#ifdef ESP32_DEVICE_ID
+    snprintf(device_id, sizeof(device_id), "%s", ESP32_DEVICE_ID);
+#else
+    uint8_t mac[6];
+    ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_WIFI_STA));
+    snprintf(device_id, sizeof(device_id), "esp32-%02x%02x%02x", mac[3], mac[4], mac[5]);
+#endif
+    snprintf(command_topic, sizeof(command_topic), "devices/%s/commands", device_id);
+    snprintf(response_topic, sizeof(response_topic), "devices/%s/responses", device_id);
+    snprintf(heartbeat_topic, sizeof(heartbeat_topic), "devices/%s/heartbeat", device_id);
+}
+
 void app_main(void) {
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
@@ -1314,10 +1452,16 @@ void app_main(void) {
     }
     ESP_ERROR_CHECK(err);
     load_device_config();
+    set_device_identity();
     commands = xQueueCreate(3, sizeof(Message));
     responses = xQueueCreate(8, sizeof(char *));
     network_events = xEventGroupCreate();
-    ESP_ERROR_CHECK(commands && responses && network_events ? ESP_OK : ESP_ERR_NO_MEM);
+    usb_responses = xQueueCreate(1, sizeof(char *));
+    ESP_ERROR_CHECK(commands && responses && usb_responses && network_events
+                    ? ESP_OK : ESP_ERR_NO_MEM);
+    ESP_ERROR_CHECK(uart_driver_install(UART_NUM_0, 2048, 0, 0, NULL, 0));
+    ESP_ERROR_CHECK(xTaskCreate(usb_task, "usb", 6144, NULL, 4, NULL) == pdPASS
+                    ? ESP_OK : ESP_ERR_NO_MEM);
     ESP_ERROR_CHECK(xTaskCreate(hardware_task, "hardware", 16384, NULL, 5, NULL) == pdPASS
                     ? ESP_OK : ESP_ERR_NO_MEM);
     ESP_ERROR_CHECK(esp_netif_init());
@@ -1328,7 +1472,8 @@ void app_main(void) {
                     ? ESP_OK : ESP_ERR_NO_MEM);
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&init));
-    bool unconfigured = !strcmp(device_config.wifi_ssid, "TWOJA_SIEC_WIFI");
+    bool unconfigured = !device_config.wifi_ssid[0]
+        || !strcmp(device_config.wifi_ssid, "TWOJA_SIEC_WIFI");
     if (unconfigured || portal_requested) {
         start_provisioning_portal();
         if (!unconfigured) {
@@ -1365,8 +1510,9 @@ void app_main(void) {
         restart_into_portal();
 #else
         // Never expose an open portal on a configured device because Wi-Fi dropped:
-        // without a password only the BOOT button opens it.
-        esp_restart();
+        // without a password only the BOOT button opens it. Keep retrying instead of
+        // restarting, so that programs and USB control keep working meanwhile.
+        xEventGroupWaitBits(network_events, WIFI_CONNECTED, pdFALSE, pdTRUE, portMAX_DELAY);
 #endif
     }
 
@@ -1384,8 +1530,12 @@ void app_main(void) {
     config.broker.address.hostname = device_config.mqtt_host;
     config.broker.address.port = device_config.mqtt_port;
     config.broker.address.transport = MQTT_TRANSPORT_OVER_SSL;
+#ifdef UNIVERSAL_BUILD
+    config.broker.verification.crt_bundle_attach = esp_crt_bundle_attach;
+#else
     config.broker.verification.certificate = ROOT_CA;
-    config.credentials.client_id = ESP32_DEVICE_ID;
+#endif
+    config.credentials.client_id = device_id;
     config.credentials.username = device_config.mqtt_user;
     config.credentials.authentication.password = device_config.mqtt_pass;
     config.network.reconnect_timeout_ms = 5000;
