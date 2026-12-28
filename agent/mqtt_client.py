@@ -6,6 +6,7 @@ import threading
 
 import paho.mqtt.client as mqtt
 from config import load_configuration
+from serial_transport import shared_link
 from tracker_client import TrackerClient
 
 
@@ -26,8 +27,9 @@ def build_command_payload(command_id, action, **parameters):
 
 def send_command(action, timeout=15, **parameters):
     load_configuration()
+    usb = os.getenv("ESP32_TRANSPORT", "mqtt").lower() == "usb"
     host = os.getenv("MQTT_HOST")
-    if not host:
+    if not usb and not host:
         raise ValueError("Ustaw MQTT_HOST w agent/.env lub uruchom python configure.py")
     port = int(os.getenv("MQTT_PORT", "8883"))
     device_id = os.getenv("MQTT_DEVICE_ID", "esp32-001")
@@ -41,6 +43,14 @@ def send_command(action, timeout=15, **parameters):
         raise ValueError("Polecenie przekracza limit 4096 bajtow firmware")
     if tracker:
         tracker.record_command(command_id, action, parameters)
+    if usb:
+        link = shared_link(os.getenv("ESP32_SERIAL_PORT"))
+        result = link.command(payload, command_id, timeout)
+        if "error" in result and "success" not in result:
+            raise RuntimeError(result["error"])
+        if tracker:
+            tracker.complete_command(command_id, result)
+        return result
     finished = threading.Event()
     result = {}
     published = False

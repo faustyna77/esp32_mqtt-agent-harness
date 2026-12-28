@@ -3,5 +3,7 @@ requests
 python-dotenv
 paho-mqtt>=2,<3
 jsonschema>=4.23,<5
+esptool>=4.8,<5
+pyserial>=3.5,<4
 gradio>=6.30,<7
 mcp>=1.0,<2

@@ -14,7 +14,28 @@ Polecenie użytkownika → model AI → narzędzia harnessu → MQTT → runtime
                             ↑                         ← stan / wyniki / błędy
 ```
 
-## Szybki start po pobraniu
+## Pierwsze uruchomienie (kreator w terminalu)
+
+Podłącz ESP32 kablem USB i uruchom:
+
+```sh
+python esp32_agent.py          # przy braku konfiguracji startuje kreator
+python esp32_agent.py --setup  # zmiana modelu, sieci lub brokera
+```
+
+Kreator wykrywa port, wgrywa gotowy firmware z katalogu `firmware/`, pyta o model AI
+i sposób połączenia:
+
+- **USB** – bez Wi-Fi i brokera; płytka musi być podłączona kablem,
+- **Wi-Fi + MQTT** – dane trafiają do płytki przez USB. Broker musi mieć certyfikat
+  z publicznego urzędu; dla własnego CA zbuduj firmware z `include/secrets.h`.
+
+Firmware dla kreatora buduje `python tools/build_firmware.py`. Jest to jeden obraz
+dla wszystkich płytek, a identyfikator (`esp32-a1b2c3`) powstaje z adresu MAC.
+Otwarcie portu USB może zrestartować płytkę, dlatego każde nowe uruchomienie agenta
+lub `--prompt` może przerwać czasowe wyjścia i programy bez `autostart`.
+
+## Instalacja deweloperska (ręczna)
 
 Potrzebne są: Python 3.10+, ESP32, Wi-Fi i broker MQTT obsługujący TLS.
 Model musi obsługiwać wywoływanie narzędzi (tool calling).

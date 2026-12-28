@@ -33,12 +33,20 @@ say "Downloading ESP32 Agent source"
 curl --fail --location --silent --show-error --retry 3 \
     "${REPO_URL%/}/archive/${REF}.tar.gz" -o "$ARCHIVE"
 
-rm -rf "$INSTALL_ROOT"
-mkdir -p "$INSTALL_ROOT" "$BIN_DIR"
 tar -xzf "$ARCHIVE" -C "$TMP_DIR"
 SOURCE_DIR="$(find "$TMP_DIR" -mindepth 1 -maxdepth 1 -type d -name '*esp32*' -print -quit)"
 [ -n "$SOURCE_DIR" ] || fail "Downloaded archive has an unexpected layout."
-cp -R "$SOURCE_DIR"/. "$INSTALL_ROOT"/
+
+# An update must not delete the user's configuration, sessions or firmware.
+for item in agent/.env include/secrets.h .sessions firmware; do
+    if [ -e "$INSTALL_ROOT/$item" ]; then
+        mkdir -p "$SOURCE_DIR/$(dirname "$item")"
+        cp -pR "$INSTALL_ROOT/$item" "$SOURCE_DIR/$(dirname "$item")/"
+    fi
+done
+rm -rf "$INSTALL_ROOT"
+mkdir -p "$INSTALL_ROOT" "$BIN_DIR"
+cp -pR "$SOURCE_DIR"/. "$INSTALL_ROOT"/
 
 say "Creating isolated Python environment"
 "$PYTHON_BIN" -m venv "$INSTALL_ROOT/.venv"
@@ -54,7 +62,7 @@ chmod 755 "$BIN_DIR/esp32-agent"
 
 say "Installed to $INSTALL_ROOT"
 say "Command: $BIN_DIR/esp32-agent"
-say "Next: run '$BIN_DIR/esp32-agent --doctor' or '$INSTALL_ROOT/.venv/bin/python $INSTALL_ROOT/configure.py --firmware'"
+say "Next: connect the ESP32 by USB and run '$BIN_DIR/esp32-agent'"
 case ":${PATH}:" in
     *":$BIN_DIR:"*) ;;
     *) say "Add $BIN_DIR to PATH to call esp32-agent directly." ;;

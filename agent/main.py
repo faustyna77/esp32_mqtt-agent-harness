@@ -14,6 +14,7 @@ Uruchamianie:
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -122,7 +123,7 @@ def print_help():
 def main():
     """Główna pętla terminalowa agenta."""
     from agent import ESP32Agent
-    from config import model_config
+    from config import ENV_FILE, model_config
     from esp32_tools import get_device_info
 
     ROOT = Path(__file__).resolve().parents[1]
@@ -139,7 +140,6 @@ def main():
         elif event["result"].get("error"):
             print(format_tool_error(event["result"]["error"]), flush=True)
 
-    config = model_config()
     print_header()
 
     doctor_mode = False
@@ -154,6 +154,9 @@ def main():
     parser.add_argument(
         "--doctor", action="store_true", help="Sprawdź konfigurację i połączenie z ESP32"
     )
+    parser.add_argument(
+        "--setup", action="store_true", help="Kreator: firmware, model AI i połączenie z płytką"
+    )
     parser.add_argument("--resume", action="store_true", help="Kontynuuj zapisaną rozmowę")
     parser.add_argument(
         "--session",
@@ -161,6 +164,21 @@ def main():
         default=ROOT / ".sessions" / "terminal.json",
     )
     args = parser.parse_args()
+
+    first_run = (not ENV_FILE.exists() and sys.stdin.isatty()
+                 and not (args.prompt or args.doctor or os.getenv("MQTT_HOST")))
+    if args.setup or first_run:
+        from setup_wizard import run_setup
+        try:
+            ready = run_setup()
+        except (KeyboardInterrupt, EOFError):
+            print("\nPrzerwano kreator.")
+            return
+        except Exception as exc:
+            print(format_assistant_output(f"Kreator: {exc}", is_error=True))
+            return
+        if not ready or args.setup:
+            return
 
     if args.doctor:
         print(json.dumps(get_device_info(), ensure_ascii=False, indent=2))
@@ -174,6 +192,7 @@ def main():
         return
 
     # Tryb czatu
+    config = model_config()
     if args.resume and args.session.exists():
         messages = json.loads(args.session.read_text(encoding="utf-8"))
 
