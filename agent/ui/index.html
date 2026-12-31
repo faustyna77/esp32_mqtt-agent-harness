@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<title>ESP32 Agent</title>
+<style>
+:root{--bg:#181818;--side:#202020;--card:#262626;--line:#333;--hover:#2d2d2d;--text:#ececec;--muted:#9a9a9a;--accent:#ececec;--on-accent:#181818;--amber:#e0a84e;--red:#ef8a80}
+@media(prefers-color-scheme:light){:root{--bg:#fff;--side:#f6f6f5;--card:#fff;--line:#e4e4e2;--hover:#ececea;--text:#1b1b1b;--muted:#77776f;--accent:#1b1b1b;--on-accent:#fff;--amber:#97640a;--red:#b3261e}}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;display:flex;overflow:hidden;background:var(--bg);color:var(--text);font:13.5px/1.55 -apple-system,system-ui,sans-serif}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none;border-radius:8px;padding:6px 10px}
+button:hover:not(:disabled){background:var(--hover)}
+button:disabled{opacity:.4;cursor:default}
+input,textarea{background:none;border:1px solid var(--line);border-radius:8px;padding:6px 9px;min-width:0;outline:none}
+input:focus{border-color:var(--muted)}
+aside{width:248px;flex-shrink:0;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:10px 8px;gap:2px}
+.item{display:flex;align-items:center;gap:9px;width:100%;text-align:left}
+h2{font-size:12px;font-weight:500;color:var(--muted);margin:18px 10px 6px}
+#threads{flex:1;overflow:auto;min-height:0}
+.thread{display:flex;align-items:center;border-radius:8px}
+.thread:hover,.thread.active{background:var(--hover)}
+.thread .open{flex:1;min-width:0;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.thread .remove{visibility:hidden;color:var(--muted)}.thread:hover .remove{visibility:visible}
+#model{display:block;color:var(--muted);padding:8px 10px 2px;border-top:1px solid var(--line);font-size:12px;overflow-wrap:anywhere}
+main{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
+header{display:flex;justify-content:flex-end;padding:8px 12px}
+#log{flex:1;overflow:auto;padding:8px 28px 16px;display:flex;flex-direction:column;gap:14px;min-height:0}
+#log>*{max-width:720px;width:100%;margin:0 auto;white-space:pre-wrap;overflow-wrap:anywhere;flex-shrink:0}
+.user{width:auto!important;max-width:min(80%,600px)!important;margin-right:max(0px,calc((100% - 720px)/2))!important;margin-left:auto!important;background:var(--side);border:1px solid var(--line);border-radius:16px;padding:8px 14px}
+.tool{color:var(--muted);font:12px ui-monospace,Menlo,monospace}
+.error{color:var(--red)}
+.confirm{background:var(--card);border:1px solid var(--line);border-left:3px solid var(--amber);border-radius:12px;padding:12px 14px}
+.confirm pre{margin:6px 0 10px}
+.confirm .row{flex-wrap:wrap;justify-content:flex-end}
+.confirm button{border:1px solid var(--line)}
+.confirm button[data-choice=yes]{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px ui-monospace,Menlo,monospace;color:var(--muted)}
+#welcome{display:none;text-align:center;padding:0 24px 18px}
+#welcome h1{font-size:26px;font-weight:500;margin:0 0 4px}#welcome p{margin:0;color:var(--muted)}
+#suggestions{display:none;flex-wrap:wrap;gap:8px;justify-content:center;max-width:720px;margin:14px auto 0;padding:0 20px}
+#suggestions button{border:1px solid var(--line);border-radius:999px;color:var(--muted)}
+main.empty{justify-content:center}
+main.empty header{margin-bottom:auto}
+main.empty #log{display:none}
+main.empty #welcome{display:block}
+main.empty #suggestions{display:flex;margin-bottom:auto}
+form#composer{width:calc(100% - 40px);max-width:740px;margin:0 auto 16px;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:10px;box-shadow:0 6px 24px rgba(0,0,0,.12)}
+main.empty form#composer{margin-bottom:0}
+#prompt{display:block;width:100%;border:0;resize:none;max-height:160px;padding:4px 6px}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}
+.hint{color:var(--muted);font-size:12px;padding-left:6px}
+.round{width:30px;height:30px;border-radius:50%;padding:0;background:var(--accent);color:var(--on-accent);font-size:15px}
+.round:hover:not(:disabled){background:var(--accent);opacity:.85}
+#stop:disabled{display:none}#stop:not(:disabled)+#send{display:none}
+#panel{width:280px;flex-shrink:0;border-left:1px solid var(--line);padding:12px;overflow:auto}
+#panel[hidden]{display:none}
+#panel h2{margin:6px 0 8px}
+#check{border:1px solid var(--line)}
+.pin{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:2px 0;overflow-wrap:anywhere}
+.pin button{color:var(--muted);padding:0 6px}
+.row{display:flex;gap:6px;margin-top:8px}#pin-number{width:58px}#pin-label{flex:1}
+</style>
+</head>
+<body>
+<aside>
+  <button class="item" id="new">✎ Nowa rozmowa</button>
+  <h2>Rozmowy</h2>
+  <div id="threads"></div>
+  <small id="model">Łączenie…</small>
+</aside>
+<main class="empty">
+  <header><button id="toggle" title="Pokaż lub ukryj panel płytki">▤ Płytka</button></header>
+  <div id="welcome"><h1>Co ma zrobić płytka?</h1><p>Zmiany na sprzęcie zawsze czekają na Twoją zgodę.</p></div>
+  <div id="log"></div>
+  <form id="composer">
+    <textarea id="prompt" rows="1" placeholder="Opisz zadanie dla ESP32" autocomplete="off"></textarea>
+    <div class="bar">
+      <span class="hint">Enter wysyła · Shift+Enter nowa linia</span>
+      <button type="button" class="round" id="stop" title="Zatrzymaj" disabled>■</button>
+      <button class="round" id="send" title="Wyślij" disabled>↑</button>
+    </div>
+  </form>
+  <div id="suggestions">
+    <button type="button">Włącz wbudowaną diodę</button>
+    <button type="button">Pokaż programy na płytce</button>
+    <button type="button">Migaj diodą co sekundę, także po restarcie</button>
+  </div>
+</main>
+<div id="panel" hidden>
+  <h2>Płytka</h2>
+  <button id="check">Sprawdź płytkę</button>
+  <pre id="device"></pre>
+  <h2>Piny</h2>
+  <div id="pins"></div>
+  <form class="row" id="pin-form">
+    <input id="pin-number" placeholder="GPIO" inputmode="numeric">
+    <input id="pin-label" placeholder="co podłączone" maxlength="80">
+    <button>+</button>
+  </form>
+</div>
+<script>
+// Everything from the model or the board is inserted as text, never as HTML.
+const $ = id => document.getElementById(id);
+let answer = null;
+
+function add(kind, text) {
+  const node = document.createElement('div');
+  node.className = kind;
+  node.textContent = text;
+  document.querySelector('main').classList.remove('empty');
+  $('log').appendChild(node);
+  $('log').scrollTop = $('log').scrollHeight;
+  return node;
+}
+
+function busy(value) {
+  $('send').disabled = value;
+  $('new').disabled = value;
+  $('stop').disabled = !value;
+}
+
+async function showThreads() {
+  const threads = await pywebview.api.threads();
+  $('threads').replaceChildren(...threads.map(item => {
+    const row = document.createElement('div');
+    row.className = 'thread' + (item.active ? ' active' : '');
+    const open = document.createElement('button');
+    open.className = 'open';
+    open.textContent = item.title;
+    open.onclick = async () => { if (await pywebview.api.open(item.id)) showHistory(); };
+    const remove = document.createElement('button');
+    remove.className = 'remove';
+    remove.textContent = '✕';
+    remove.title = 'Usuń rozmowę';
+    remove.onclick = async () => { if (await pywebview.api.delete(item.id)) showHistory(); };
+    row.append(open, remove);
+    return row;
+  }));
+}
+
+async function showHistory() {
+  const messages = await pywebview.api.history();
+  answer = null;
+  $('log').replaceChildren();
+  document.querySelector('main').classList.toggle('empty', !messages.length);
+  messages.forEach(m => add(m.role, m.text));
+  await showThreads();
+}
+
+function showPins(pins) {
+  $('pins').replaceChildren(...pins.map(item => {
+    const row = document.createElement('div');
+    row.className = 'pin';
+    const text = document.createElement('span');
+    text.textContent = 'GPIO ' + item.pin + ': ' + item.label;
+    const remove = document.createElement('button');
+    remove.textContent = '✕';
+    remove.title = 'Usuń';
+    remove.onclick = async () => showPins((await pywebview.api.remove_pin(item.pin)).pins);
+    row.append(text, remove);
+    return row;
+  }));
+}
+
+function askApproval(event) {
+  const card = add('confirm', '');
+  const title = document.createElement('b');
+  title.textContent = 'Operacja na płytce: ' + event.name;
+  const detail = document.createElement('pre');
+  detail.textContent = event.arguments + (event.notes ? '\n' + event.notes : '');
+  const buttons = document.createElement('div');
+  buttons.className = 'row';
+  [['Odmów', 'no'], ['Wykonaj', 'yes'], ['Zawsze w tej sesji', 'always']].forEach(([label, choice]) => {
+    const button = document.createElement('button');
+    button.textContent = label;
+    button.dataset.choice = choice;
+    button.onclick = () => {
+      pywebview.api.answer(event.id, choice);
+      buttons.textContent = label;
+    };
+    buttons.appendChild(button);
+  });
+  card.append(title, detail, buttons);
+  $('log').scrollTop = $('log').scrollHeight;
+}
+
+function handle(event) {
+  if (event.type === 'text') {
+    if (!answer) answer = add('assistant', '');
+    answer.textContent += event.text;
+    $('log').scrollTop = $('log').scrollHeight;
+    return;
+  }
+  const streamed = answer;
+  answer = null;
+  if (event.type === 'tool') add('tool', '→ ' + event.name);
+  if (event.type === 'tool_error' || event.type === 'error') add('error', event.text);
+  if (event.type === 'confirm') askApproval(event);
+  if (event.type === 'done' && (!streamed || /^(Błąd modelu|Przekroczono limit)/.test(event.answer))) add('assistant', event.answer);
+  if (event.type === 'stopped') {
+    document.querySelectorAll('.confirm button').forEach(b => b.disabled = true);
+    add('tool', 'Przerwano. Operacje wykonane przed przerwaniem zostają na płytce.');
+  }
+  if (['done', 'stopped', 'error'].includes(event.type)) { busy(false); showThreads(); }
+}
+
+async function poll() {
+  try { (await pywebview.api.poll()).forEach(handle); }
+  finally { setTimeout(poll, 80); }
+}
+
+$('composer').onsubmit = async e => {
+  e.preventDefault();
+  const text = $('prompt').value.trim();
+  if (!text || $('send').disabled) return;
+  busy(true);
+  add('user', text);
+  $('prompt').value = '';
+  grow();
+  if (!await pywebview.api.send(text)) busy(false);
+};
+$('stop').onclick = () => pywebview.api.stop();
+$('new').onclick = async () => { if (await pywebview.api.reset()) { await showHistory(); $('prompt').focus(); } };
+$('toggle').onclick = () => { $('panel').hidden = !$('panel').hidden; };
+function grow() {
+  $('prompt').style.height = 'auto';
+  $('prompt').style.height = $('prompt').scrollHeight + 'px';
+}
+$('prompt').oninput = grow;
+$('prompt').onkeydown = e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('composer').requestSubmit(); }
+};
+document.querySelectorAll('#suggestions button').forEach(button => {
+  button.onclick = () => { $('prompt').value = button.textContent; grow(); $('prompt').focus(); };
+});
+$('check').onclick = async () => {
+  $('check').disabled = true;
+  $('device').textContent = 'Sprawdzam…';
+  const result = await pywebview.api.device();
+  $('device').textContent = result.error || JSON.stringify(result, null, 1);
+  $('check').disabled = false;
+};
+$('pin-form').onsubmit = async e => {
+  e.preventDefault();
+  const result = await pywebview.api.save_pin($('pin-number').value, $('pin-label').value);
+  showPins(result.pins);
+  if (result.error) add('error', result.error);
+  else { $('pin-number').value = ''; $('pin-label').value = ''; }
+};
+window.addEventListener('pywebviewready', async () => {
+  const state = await pywebview.api.state();
+  $('model').textContent = state.model;
+  showPins(state.pins);
+  await showHistory();
+  $('send').disabled = false;
+  poll();
+});
+</script>
+</body>
+</html>

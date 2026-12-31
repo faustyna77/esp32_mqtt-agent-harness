@@ -5,5 +5,5 @@ paho-mqtt>=2,<3
 jsonschema>=4.23,<5
 esptool>=4.8,<5
 pyserial>=3.5,<4
-gradio>=6.30,<7
+pywebview>=5.4,<7; sys_platform == "darwin"
 mcp>=1.0,<2

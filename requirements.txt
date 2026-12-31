@@ -1,2 +1,3 @@
 -r agent/requirements.txt
+gradio>=6.30,<7  # tylko opcjonalny czat webowy app.py
 platformio>=6.1,<7
