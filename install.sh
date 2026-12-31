@@ -2,8 +2,8 @@
 set -euo pipefail
 
 # One fixed release with its checksum; tools/package_release.py updates the checksum.
-VERSION="v0.1.0"
-RELEASE_SHA256="347d635e590599a2b821d52ffa9902c1d2d768fb68388243c9eed74406763a68"
+VERSION="v0.1.1"
+RELEASE_SHA256="936e0e939e7d7102b803a20c01ae39d895dbe7edb33361421e91e91c98da3aa3"
 ARCHIVE_URL="https://github.com/faustyna77/esp32_mqtt-agent-harness/releases/download/$VERSION/esp32-agent-harness.zip"
 INSTALL_ROOT="${ESP32_AGENT_HOME:-$HOME/.esp32-agent}"
 BIN_DIR="${ESP32_AGENT_BIN_DIR:-$HOME/.local/bin}"
@@ -17,7 +17,7 @@ command -v curl >/dev/null 2>&1 || fail "curl is required."
 
 if [ -z "$PYTHON_BIN" ]; then
     for candidate in python3.12 python3.11 python3.10 python3; do
-        if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
+        if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -I -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
             PYTHON_BIN="$(command -v "$candidate")"
             break
         fi
@@ -33,10 +33,10 @@ ARCHIVE="$TMP_DIR/release.zip"
 say "Downloading ESP32 Agent $VERSION"
 curl --fail --location --silent --show-error --retry 3 --proto '=https' --proto-redir '=https' \
     "$ARCHIVE_URL" -o "$ARCHIVE"
-"$PYTHON_BIN" -c 'import hashlib, sys; sys.exit(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest() != sys.argv[2])' \
+"$PYTHON_BIN" -I -c 'import hashlib, sys; sys.exit(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest() != sys.argv[2])' \
     "$ARCHIVE" "$RELEASE_SHA256" || fail "Checksum mismatch, nothing was installed."
 
-"$PYTHON_BIN" -m zipfile -e "$ARCHIVE" "$TMP_DIR"
+"$PYTHON_BIN" -I -m zipfile -e "$ARCHIVE" "$TMP_DIR"
 SOURCE_DIR="$(find "$TMP_DIR" -mindepth 1 -maxdepth 1 -type d -name '*esp32*' -print -quit)"
 [ -n "$SOURCE_DIR" ] || fail "Downloaded archive has an unexpected layout."
 
@@ -52,9 +52,9 @@ mkdir -p "$INSTALL_ROOT" "$BIN_DIR"
 cp -pR "$SOURCE_DIR"/. "$INSTALL_ROOT"/
 
 say "Creating isolated Python environment"
-"$PYTHON_BIN" -m venv "$INSTALL_ROOT/.venv"
-"$INSTALL_ROOT/.venv/bin/python" -m pip install --upgrade pip >/dev/null
-"$INSTALL_ROOT/.venv/bin/python" -m pip install -r "$INSTALL_ROOT/agent/requirements.txt"
+"$PYTHON_BIN" -I -m venv "$INSTALL_ROOT/.venv"
+"$INSTALL_ROOT/.venv/bin/python" -I -m pip install --upgrade pip >/dev/null
+"$INSTALL_ROOT/.venv/bin/python" -I -m pip install -r "$INSTALL_ROOT/agent/requirements.txt"
 
 cat > "$BIN_DIR/esp32-agent" <<EOF
 #!/usr/bin/env bash
