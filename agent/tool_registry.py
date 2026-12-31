@@ -49,10 +49,12 @@ TOOL_FUNCTIONS = {
     "forget_pin": forget_pin,
 }
 
-# These change hardware or what the board does, so the user has to approve each call.
+# These drive pins, change what the board does or what the agent remembers, so the user has
+# to approve each call. I2C reads are included: they drive the chosen SDA and SCL pins.
 CONFIRM_TOOLS = {
     "save_program", "start_program", "stop_program", "delete_program",
-    "turn_led_on", "turn_led_off", "set_digital_output", "set_pwm_output", "i2c_write",
+    "turn_led_on", "turn_led_off", "set_digital_output", "set_pwm_output", "i2c_write", "i2c_read", "read_bme280_temperature",
+    "remember_pin", "forget_pin",
 }
 
 

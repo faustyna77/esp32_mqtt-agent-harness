@@ -71,7 +71,7 @@ main.empty form#composer{margin-bottom:0}
 </aside>
 <main class="empty">
   <header><button id="toggle" title="Pokaż lub ukryj panel płytki">▤ Płytka</button></header>
-  <div id="welcome"><h1>Co ma zrobić płytka?</h1><p>Zmiany na sprzęcie zawsze czekają na Twoją zgodę.</p></div>
+  <div id="welcome"><h1>Co ma zrobić płytka?</h1><p>Operacje na sprzęcie zawsze czekają na Twoją zgodę.</p></div>
   <div id="log"></div>
   <form id="composer">
     <textarea id="prompt" rows="1" placeholder="Opisz zadanie dla ESP32" autocomplete="off"></textarea>
@@ -166,7 +166,7 @@ function showPins(pins) {
 function askApproval(event) {
   const card = add('confirm', '');
   const title = document.createElement('b');
-  title.textContent = 'Operacja na płytce: ' + event.name;
+  title.textContent = 'Wymaga zgody: ' + event.name;
   const detail = document.createElement('pre');
   detail.textContent = event.arguments + (event.notes ? '\n' + event.notes : '');
   const buttons = document.createElement('div');

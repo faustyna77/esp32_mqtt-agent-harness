@@ -122,7 +122,7 @@ def set_pwm_output(
     return _set_pwm_output(pin, duty, duration_seconds)
 
 
-@mcp.tool(annotations=READS)
+@mcp.tool(annotations=CHANGES)
 def read_bme280_temperature(
     sda_pin: int,
     scl_pin: int,
@@ -150,7 +150,7 @@ def i2c_write(
     return _i2c_write(sda_pin, scl_pin, address, register, data, frequency_hz)
 
 
-@mcp.tool(annotations=READS)
+@mcp.tool(annotations=CHANGES)
 def i2c_read(
     sda_pin: int,
     scl_pin: int,
@@ -229,13 +229,13 @@ def list_pins() -> dict:
     return {"pins": pin_memory.load_pins()}
 
 
-@mcp.tool()
+@mcp.tool(annotations=CHANGES)
 def remember_pin(pin: int, label: str) -> dict:
     """Remember what is connected to a GPIO, shared with the ESP32 Agent app."""
     return pin_memory.remember_pin(pin, label)
 
 
-@mcp.tool()
+@mcp.tool(annotations=CHANGES)
 def forget_pin(pin: int) -> dict:
     """Remove the note about a GPIO."""
     return pin_memory.forget_pin(pin)

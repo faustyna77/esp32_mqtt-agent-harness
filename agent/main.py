@@ -132,7 +132,7 @@ class Terminal:
         pins = load_pins()
         notes = [f"GPIO {value} = {pins[value]}" for key, value in arguments.items()
                  if key.endswith("pin") and value in pins]
-        print(f"{Colors.ACCENT_ORANGE}Operacja na płytce:{Colors.RESET} {name} "
+        print(f"{Colors.ACCENT_ORANGE}Wymaga zgody:{Colors.RESET} {name} "
               f"{clean(json.dumps(arguments, ensure_ascii=False))}")
         if notes:
             print(f"  {', '.join(notes)}")

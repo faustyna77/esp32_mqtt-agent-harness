@@ -33,10 +33,17 @@ class TerminalTest(unittest.TestCase):
         silently(slash_command, "/pin 25 przekaźnik\x1b[2J lampy")
         self.assertEqual(pin_memory.load_pins(), {25: "przekaźnik [2J lampy"})
         agent = ESP32Agent()
-        self.assertIn("GPIO 25", agent._request_messages()[0]["content"])
-        self.assertNotIn("GPIO 25:", agent.messages[0]["content"])
+        sent = agent._request_messages()
+        self.assertNotIn("lampy", sent[0]["content"])
+        self.assertEqual(sent[1]["role"], "user")
+        self.assertIn('"25": "przekaźnik', sent[1]["content"])
+        self.assertEqual(len(agent.messages), 1)
         silently(slash_command, "/unpin 25")
         self.assertEqual(pin_memory.load_pins(), {})
+
+    def test_reads_that_drive_pins_and_memory_writes_need_approval(self):
+        self.assertLessEqual({"i2c_read", "read_bme280_temperature", "remember_pin",
+                              "forget_pin"}, CONFIRM_TOOLS)
 
     def test_confirmation_shows_the_pin_and_defaults_to_no(self):
         pin_memory.remember_pin(25, "lampa")
