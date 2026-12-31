@@ -58,6 +58,14 @@ CONFIRM_TOOLS = {
 }
 
 
+def needs_confirmation(name, arguments):
+    """The firmware turns a pin into an input to read it, which switches off whatever an
+    output-capable pin (GPIO 32, 33) was driving. Such a read is a hardware change."""
+    if name in ("read_digital_input", "read_analog_input"):
+        return arguments.get("pin") in OUTPUT_PINS
+    return name in CONFIRM_TOOLS
+
+
 TOOLS = [
     {
         "type": "function",

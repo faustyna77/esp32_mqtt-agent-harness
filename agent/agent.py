@@ -4,7 +4,7 @@ from copy import deepcopy
 
 from llm_client import chat_completion
 from pin_memory import load_pins
-from tool_registry import CONFIRM_TOOLS, TOOLS, execute_tool
+from tool_registry import TOOLS, execute_tool, needs_confirmation
 
 
 SYSTEM_PROMPT = """
@@ -187,7 +187,7 @@ class ESP32Agent:
 
                     self.on_event({"type": "tool_call", "name": name, "arguments": arguments})
 
-                    if name in CONFIRM_TOOLS and not self.confirm(name, arguments):
+                    if needs_confirmation(name, arguments) and not self.confirm(name, arguments):
                         result = {"success": False,
                                   "error": "Użytkownik nie zgodził się na tę operację."}
                     else:

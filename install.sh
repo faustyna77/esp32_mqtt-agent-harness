@@ -2,8 +2,8 @@
 set -euo pipefail
 
 # One fixed release with its checksum; tools/package_release.py updates the checksum.
-VERSION="v0.1.1"
-RELEASE_SHA256="936e0e939e7d7102b803a20c01ae39d895dbe7edb33361421e91e91c98da3aa3"
+VERSION="v0.1.2"
+RELEASE_SHA256="b5d1adf39cc0ad43c00e247845f1d37d100e4ce53fac4072c3fe4339e19978aa"
 ARCHIVE_URL="https://github.com/faustyna77/esp32_mqtt-agent-harness/releases/download/$VERSION/esp32-agent-harness.zip"
 INSTALL_ROOT="${ESP32_AGENT_HOME:-$HOME/.esp32-agent}"
 BIN_DIR="${ESP32_AGENT_BIN_DIR:-$HOME/.local/bin}"

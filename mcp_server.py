@@ -90,17 +90,17 @@ def set_digital_output(
     return _set_digital_output(pin, state, duration_seconds)
 
 
-@mcp.tool(annotations=READS)
+@mcp.tool(annotations=CHANGES)
 def read_digital_input(pin: int) -> dict:
-    """Read a digital input GPIO."""
+    """Read a digital GPIO. On GPIO 32 and 33 this switches off any output on that pin."""
     if pin not in {32, 33, 34, 35, 36, 39}:
         raise ValueError(f"GPIO {pin} is not an allowed input pin")
     return _read_digital_input(pin)
 
 
-@mcp.tool(annotations=READS)
+@mcp.tool(annotations=CHANGES)
 def read_analog_input(pin: int) -> dict:
-    """Read a raw ADC value from an ADC1 GPIO."""
+    """Read raw ADC from ADC1. On GPIO 32 and 33 this switches off any output on that pin."""
     if pin not in {32, 33, 34, 35, 36, 39}:
         raise ValueError(f"GPIO {pin} is not an allowed ADC1 pin")
     return _read_analog_input(pin)

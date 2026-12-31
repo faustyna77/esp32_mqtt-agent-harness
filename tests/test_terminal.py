@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
 import pin_memory
 from agent import ESP32Agent
 from main import Terminal, slash_command
-from tool_registry import CONFIRM_TOOLS, TOOL_FUNCTIONS, TOOL_SCHEMAS
+from tool_registry import CONFIRM_TOOLS, TOOL_FUNCTIONS, TOOL_SCHEMAS, needs_confirmation
 
 
 def silently(function, *arguments):
@@ -44,6 +44,12 @@ class TerminalTest(unittest.TestCase):
     def test_reads_that_drive_pins_and_memory_writes_need_approval(self):
         self.assertLessEqual({"i2c_read", "read_bme280_temperature", "remember_pin",
                               "forget_pin"}, CONFIRM_TOOLS)
+
+    def test_reading_a_pin_that_may_be_driven_needs_approval(self):
+        for name in ("read_digital_input", "read_analog_input"):
+            self.assertTrue(needs_confirmation(name, {"pin": 32}))
+            self.assertTrue(needs_confirmation(name, {"pin": 33}))
+            self.assertFalse(needs_confirmation(name, {"pin": 34}))
 
     def test_confirmation_shows_the_pin_and_defaults_to_no(self):
         pin_memory.remember_pin(25, "lampa")
