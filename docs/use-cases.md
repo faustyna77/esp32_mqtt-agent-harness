@@ -229,6 +229,16 @@ set_pwm_output
 i2c_read
 i2c_write
 read_bme280_temperature
+list_programs
+get_program
+get_program_status
+save_program
+start_program
+stop_program
+delete_program
+list_pins
+remember_pin
+forget_pin
 ```
 
 MCP jest adapterem do istniejącego agenta Python. Nie łączy się bezpośrednio z ESP32.

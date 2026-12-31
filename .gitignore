@@ -33,5 +33,6 @@ sdkconfig.old
 .sessions/
 dist/
 firmware/
+site/install.sh
 sdkconfig.universal
 *.sqlite3

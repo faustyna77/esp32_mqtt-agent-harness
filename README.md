@@ -137,17 +137,28 @@ Połączenie z trackerem jest opcjonalne; niedostępny tracker nie blokuje stero
 ESP32 przez MQTT.
 
 
-Landing page source is in `site/index.html`. After hosting `site/` at the product
--domain and `install.sh` at `/install.sh`, the intended installation command is:
+Instalacja na macOS/Linux (Python 3.10+):
 
 ```sh
-curl -fsSL https://esp32agent.dev/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/faustyna77/esp32_mqtt-agent-harness/master/install.sh | bash
 ```
 
-The installer supports macOS/Linux with Python 3.10+, downloads the tagged source
-archive from the GitHub repository, creates an isolated virtual environment and
-installs the `esp32-agent` wrapper into `~/.local/bin`. MQTT credentials remain
-local; the installer does not ask for or print them.
+`install.sh` pobiera jedno wydanie z GitHub Releases (kod i firmware), sprawdza jego
+sumę SHA-256, tworzy osobne środowisko Pythona i polecenie `esp32-agent` w `~/.local/bin`.
+
+### Strona na własnej subdomenie (Vercel)
+
+1. W Vercel zaimportuj to repozytorium. `vercel.json` publikuje `site/` i `install.sh`.
+2. W projekcie dodaj subdomenę (Settings → Domains).
+3. U dostawcy domeny dodaj rekord CNAME wskazany przez Vercel.
+
+Strona sama pokazuje polecenie instalacji z adresem, pod którym została otwarta.
+
+### Nowe wydanie
+
+Zmień `VERSION` w `install.sh`, potem uruchom `python tools/build_firmware.py`
+i `python tools/package_release.py` (wpisuje nową sumę do `install.sh`).
+Opublikuj `dist/esp32-agent-harness.zip` w wydaniu o tej samej nazwie i wypchnij `install.sh`.
 
 ## MCP server
 
@@ -178,7 +189,11 @@ W kliencie MCP skonfiguruj lokalny serwer, wskazując absolutną ścieżkę do
 Serwer udostępnia `get_device_info`, `get_led_state`, `turn_led_on`,
 `turn_led_off`, `set_digital_output`, `read_digital_input`,
 `read_analog_input`, `set_pwm_output`, `i2c_read`, `i2c_write` i
-`read_bme280_temperature`. Narzędzia I²C przyjmują `sda_pin`, `scl_pin`,
+`read_bme280_temperature`, programy na płytce (`list_programs`, `get_program`,
+`get_program_status`, `save_program`, `start_program`, `stop_program`,
+`delete_program`) oraz pamięć pinów (`list_pins`, `remember_pin`, `forget_pin`),
+wspólną z agentem. Narzędzia zmieniające płytkę są oznaczone jako `destructive`,
+ale o pytaniu o zgodę decyduje klient MCP. Narzędzia I²C przyjmują `sda_pin`, `scl_pin`,
 7-bitowy `address`, numer rejestru oraz dane lub długość odczytu. Narzędzie BME280
 wykorzystuje tę samą konfigurację pinów i zwraca skompensowaną temperaturę.
 Piny i częstotliwość są walidowane po stronie MCP i firmware; użytkownik może
@@ -197,14 +212,24 @@ Dotychczasowe `OPENROUTER_MODEL` i `OPENROUTER_API_KEY` są nadal obsługiwane.
 ```sh
 python esp32_agent.py --prompt "Pokaż programy"
 python esp32_agent.py --resume
-python app.py
 ```
 
-Czat webowy: `http://127.0.0.1:7860`. Każda sesja przeglądarki ma własną
-historię, łącznie z wynikami narzędzi. CLI zapisuje rozmowę w
-`.sessions/terminal.json`; `/reset` rozpoczyna nową. `--session ścieżka`
-wybiera inny plik. Aplikację można hostować na serwerze z dostępem do brokera;
-ustaw wtedy `HOST=0.0.0.0` i odpowiedni `PORT`.
+Agent to program w terminalu (`esp32-agent`). Odpowiedź pojawia się na bieżąco,
+a przed każdą zmianą na płytce pyta o zgodę: `t` (raz), `z` (zawsze dla tej
+operacji w tej sesji), Enter to odmowa. Przy `--prompt` bez terminala operacje
+są odrzucane; `--yes` je zatwierdza.
+
+Pamięć pinów: powiedz agentowi, co jest podłączone, albo użyj `/pin 25 lampa`,
+`/pins`, `/unpin 25`. Inne komendy: `/programs`, `/doctor`, `/reset`, `/help`.
+Rozmowa i opisy pinów są zapisywane w `.sessions/`.
+
+Aplikacja desktopowa (macOS) korzysta z tego samego agenta: czat, potwierdzenia,
+piny i stan płytki. `install.sh` tworzy `~/Applications/ESP32 Agent.app`;
+w katalogu projektu uruchomisz ją przez `python agent/desktop.py`.
+Pierwszą konfigurację (`esp32-agent --setup`) robi się na razie w terminalu.
+
+W przeglądarce są tylko panel urządzeń (`/dashboard` trackera) i strona
+instalacyjna. `app.py` to opcjonalny czat webowy, nie wchodzi do instalacji.
 
 ## Narzędzia harnessu
 
