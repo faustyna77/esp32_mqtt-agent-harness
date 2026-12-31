@@ -17,7 +17,11 @@ from esp32_tools import (
     set_pwm_output,
     turn_led_off,
     turn_led_on,
+    i2c_read,
+    i2c_write,
+    read_bme280_temperature,
 )
+from pin_memory import forget_pin, remember_pin
 from program_schema import PROGRAM_SCHEMA, object_schema
 from jsonschema import Draft202012Validator
 
@@ -38,6 +42,17 @@ TOOL_FUNCTIONS = {
     "read_digital_input": read_digital_input,
     "read_analog_input": read_analog_input,
     "set_pwm_output": set_pwm_output,
+    "i2c_read": i2c_read,
+    "i2c_write": i2c_write,
+    "read_bme280_temperature": read_bme280_temperature,
+    "remember_pin": remember_pin,
+    "forget_pin": forget_pin,
+}
+
+# These change hardware or what the board does, so the user has to approve each call.
+CONFIRM_TOOLS = {
+    "save_program", "start_program", "stop_program", "delete_program",
+    "turn_led_on", "turn_led_off", "set_digital_output", "set_pwm_output", "i2c_write",
 }
 
 
@@ -200,6 +215,30 @@ for name, description in {
 }.items():
     TOOLS.append(runtime_tool(name, description,
                              {"name": PROGRAM_SCHEMA["properties"]["name"]}, ["name"]))
+
+def integer(low, high):
+    return {"type": "integer", "minimum": low, "maximum": high}
+
+
+BUS = {
+    "sda_pin": integer(0, 33), "scl_pin": integer(0, 33), "address": integer(8, 119),
+    "frequency_hz": integer(10000, 1000000),
+}
+TOOLS.extend([
+    runtime_tool("i2c_read", "Czyta bajty z rejestru urzadzenia I2C.",
+                 {**BUS, "register": integer(0, 255), "length": integer(1, 128)},
+                 ["sda_pin", "scl_pin", "address", "register", "length"]),
+    runtime_tool("i2c_write", "Zapisuje bajty do rejestru urzadzenia I2C.",
+                 {**BUS, "register": integer(0, 255),
+                  "data": {"type": "array", "items": integer(0, 255), "minItems": 1, "maxItems": 128}},
+                 ["sda_pin", "scl_pin", "address", "register", "data"]),
+    runtime_tool("read_bme280_temperature", "Temperatura z czujnika BME280 na I2C.",
+                 BUS, ["sda_pin", "scl_pin"]),
+    runtime_tool("remember_pin", "Zapamietuje, co uzytkownik podlaczyl do GPIO.",
+                 {"pin": integer(0, 39), "label": {"type": "string", "minLength": 1, "maxLength": 80}},
+                 ["pin", "label"]),
+    runtime_tool("forget_pin", "Usuwa zapamietany opis GPIO.", {"pin": integer(0, 39)}, ["pin"]),
+])
 
 TOOL_SCHEMAS = {tool["function"]["name"]: tool["function"]["parameters"] for tool in TOOLS}
 

@@ -54,26 +54,6 @@ WIDTH = 70
 PROMPT_MARK = "→"
 
 
-def print_header():
-    """Wyświetla nagłówek terminalu w stylu Claude Code."""
-    header = f"""
-{Colors.BG_DARK}{Colors.FG_WHITE}
-{Colors.BOLD}╔{Colors.DIM}═{Colors.BOLD}═{Colors.DIM}═{Colors.BOLD}═{Colors.DIM}═{Colors.BOLD}═{Colors.DIM}═{Colors.BOLD}═{Colors.DIM}═{Colors.BOLD}═{Colors.DIM}═{Colors.BOLD}═{Colors.DIM}═{Colors.BOLD}═{Colors.DIM}═{Colors.BOLD}═╗{Colors.RESET}{Colors.RESET}
-{Colors.BOLD}║{Colors.RESET} {Colors.ACCENT_CYAN}ESP32 Agent Harness — Terminal Interface{Colors.RESET} {Colors.BOLD}║{Colors.RESET}
-{Colors.BOLD}║{Colors.RESET} {Colors.FG_SUBTLE}Natural language I/O for ESP32 GPIO, ADC, PWM and rules.{Colors.RESET} {Colors.BOLD}║{Colors.RESET}
-{Colors.BOLD}║{Colors.RESET} {Colors.FG_MID_GRAY}Wpisz polecenie lub '/' aby zobaczyć dostępne opcje.{Colors.RESET} {Colors.BOLD}║{Colors.RESET}
-{Colors.BOLD}╚{Colors.DIM}═{Colors.BOLD}═{Colors.DIM}═{Colors.BOLD}═{Colors.DIM}═{Colors.BOLD}═{Colors.DIM}═{Colors.BOLD}═{Colors.DIM}═{Colors.BOLD}═{Colors.DIM}═{Colors.BOLD}═{Colors.DIM}═{Colors.BOLD}═╝{Colors.RESET}
-
-{Colors.FG_SUBTLE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━{Colors.RESET}
-"""
-    print(header)
-
-
-def print_divider():
-    """Wyświetracz podziału w terminalu."""
-    print(f"{Colors.FG_SUBTLE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━{Colors.RESET}")
-
-
 def format_user_input(text):
     """Formatuje tekst wprowadzany przez użytkownika."""
     return f"{Colors.BRIGHT_GREEN}{Colors.BOLD}Ty:{Colors.RESET} {Colors.FG_WHITE}{text}{Colors.RESET}"
@@ -98,26 +78,113 @@ def format_tool_error(error_msg):
     return f"{Colors.FG_SUBTLE}  ← {Colors.BRIGHT_RED}{error_msg}{Colors.RESET}"
 
 
-def get_available_commands():
-    """Zwraca słownik dostępnych skrótów."""
-    return {
-        "/help": "Pokaż pomoc",
-        "/reset": "Nowa rozmowa",
-        "exit": "Zakończ działanie",
-        "/doctor": "Sprawdź konfigurację",
-    }
+def print_header():
+    print(f"\n{Colors.BOLD}{Colors.ACCENT_CYAN}ESP32 Agent{Colors.RESET}"
+          f"{Colors.FG_MID_GRAY}  steruj płytką zwykłym językiem · /help{Colors.RESET}\n")
 
 
-def print_help():
-    """Wyświetla pomoc dostępnych poleceń."""
-    print_divider()
-    print(f"{Colors.BOLD}DOSTĘPNE POLECENIA:{Colors.RESET}")
-    print_divider()
-    commands = get_available_commands()
-    max_key_len = max(len(k) for k in commands.keys())
-    for key, desc in commands.items():
-        print(f"  {Colors.BOLD}{key:<10}{Colors.RESET} {Colors.FG_SUBTLE}{desc}{Colors.RESET}")
-    print_divider()
+def clean(text):
+    """Model output must not move the cursor or repaint a confirmation prompt."""
+    return "".join(c for c in text if c in "\n\t" or c.isprintable())
+
+
+HELP = """  /pins               pokaż, co jest podłączone do pinów
+  /pin 25 przekaźnik  zapisz opis pinu
+  /unpin 25           usuń opis pinu
+  /programs           programy zapisane na płytce
+  /doctor             sprawdź połączenie z płytką
+  /reset              nowa rozmowa
+  exit                zakończ (Ctrl+C przerywa odpowiedź)"""
+
+
+class Terminal:
+    """Prints the answer as it arrives and asks before anything changes on the board."""
+
+    def __init__(self, ask=input, assume_yes=False):
+        self.ask = ask
+        self.assume_yes = assume_yes
+        self.allowed = set()
+        self.streaming = False
+        self.printed = False
+
+    def _end_line(self):
+        if self.streaming:
+            print()
+            self.streaming = False
+
+    def event(self, event):
+        if event["type"] == "text":
+            if not self.streaming:
+                print(f"{Colors.BRIGHT_CYAN}Agent:{Colors.RESET} ", end="")
+                self.streaming = True
+            self.printed = True
+            print(clean(event["text"]), end="", flush=True)
+            return
+        self._end_line()
+        if event["type"] == "tool_call":
+            print(format_tool_call(event["name"]), flush=True)
+        elif event["result"].get("error"):
+            print(format_tool_error(clean(str(event["result"]["error"]))), flush=True)
+
+    def confirm(self, name, arguments):
+        from pin_memory import load_pins
+        self._end_line()
+        pins = load_pins()
+        notes = [f"GPIO {value} = {pins[value]}" for key, value in arguments.items()
+                 if key.endswith("pin") and value in pins]
+        print(f"{Colors.ACCENT_ORANGE}Operacja na płytce:{Colors.RESET} {name} "
+              f"{clean(json.dumps(arguments, ensure_ascii=False))}")
+        if notes:
+            print(f"  {', '.join(notes)}")
+        if self.assume_yes or name in self.allowed:
+            return True
+        answer = self.ask("  Wykonać? [t]ak / [N]ie / [z]awsze dla tej operacji: ").strip().lower()
+        if answer in ("z", "zawsze"):
+            self.allowed.add(name)
+            return True
+        return answer in ("t", "tak")
+
+    def finish(self, answer):
+        """Show the answer if it was not streamed, for example a provider error."""
+        self._end_line()
+        if not self.printed or answer.startswith(("Błąd modelu", "Przekroczono limit")):
+            print(format_assistant_output(clean(answer), is_error=answer.startswith("Błąd")))
+        self.printed = False
+
+
+def slash_command(text):
+    """Commands handled locally, without the model. Returns False for ordinary prompts."""
+    from esp32_tools import get_device_info, list_programs
+    from pin_memory import describe_pins, forget_pin, remember_pin
+
+    command, _, rest = text.partition(" ")
+    if command == "/help":
+        print(HELP)
+    elif command == "/pins":
+        print(describe_pins() or "Brak opisów. Dodaj: /pin 25 przekaźnik lampy")
+    elif command in ("/pin", "/unpin"):
+        number, _, label = rest.strip().partition(" ")
+        if not number.isdigit():
+            print("Użycie: /pin 25 opis  albo  /unpin 25")
+        else:
+            result = (remember_pin(int(number), label) if command == "/pin"
+                      else forget_pin(int(number)))
+            print("Zapisano." if result["success"] else result["error"])
+    elif command in ("/programs", "/doctor"):
+        result = list_programs() if command == "/programs" else get_device_info()
+        print(clean(json.dumps(result, ensure_ascii=False, indent=2)))
+    elif command.startswith("/"):
+        print("Nieznana komenda. /help")
+    else:
+        return False
+    return True
+
+
+def save_session(path, messages):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(messages, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(path)
 
 
 def main():
@@ -126,44 +193,18 @@ def main():
     from config import ENV_FILE, model_config
     from esp32_tools import get_device_info
 
-    ROOT = Path(__file__).resolve().parents[1]
-
-    def save_session(path, messages):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(messages, ensure_ascii=False, indent=2), encoding="utf-8")
-        temporary.replace(path)
-
-    def tool_event(event):
-        if event["type"] == "tool_call":
-            print(format_tool_call(event["name"]), flush=True)
-        elif event["result"].get("error"):
-            print(format_tool_error(event["result"]["error"]), flush=True)
-
-    print_header()
-
-    doctor_mode = False
-    messages = None
-
-    # Parsing argumentów
-    parser = argparse.ArgumentParser(
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        description="ESP32 Agent Harness — programowanie przez terminal",
-    )
+    parser = argparse.ArgumentParser(description="ESP32 Agent — sterowanie płytką z terminala")
     parser.add_argument("--prompt", help="Wykonaj jedno polecenie zamiast uruchamiać czat")
-    parser.add_argument(
-        "--doctor", action="store_true", help="Sprawdź konfigurację i połączenie z ESP32"
-    )
-    parser.add_argument(
-        "--setup", action="store_true", help="Kreator: firmware, model AI i połączenie z płytką"
-    )
+    parser.add_argument("--yes", action="store_true",
+                        help="Z --prompt: zatwierdź operacje na płytce bez pytania")
+    parser.add_argument("--doctor", action="store_true", help="Sprawdź połączenie z ESP32")
+    parser.add_argument("--setup", action="store_true",
+                        help="Kreator: firmware, model AI i połączenie z płytką")
     parser.add_argument("--resume", action="store_true", help="Kontynuuj zapisaną rozmowę")
-    parser.add_argument(
-        "--session",
-        type=Path,
-        default=ROOT / ".sessions" / "terminal.json",
-    )
+    parser.add_argument("--session", type=Path,
+                        default=Path(__file__).resolve().parents[1] / ".sessions" / "terminal.json")
     args = parser.parse_args()
+    print_header()
 
     first_run = (not ENV_FILE.exists() and sys.stdin.isatty()
                  and not (args.prompt or args.doctor or os.getenv("MQTT_HOST")))
@@ -184,70 +225,51 @@ def main():
         print(json.dumps(get_device_info(), ensure_ascii=False, indent=2))
         return
 
-    if args.prompt:
-        a = ESP32Agent(on_event=tool_event)
-        result = a.chat(args.prompt)
-        print(format_assistant_output(result))
-        save_session(args.session, a.messages)
-        return
-
-    # Tryb czatu
-    config = model_config()
+    messages = None
     if args.resume and args.session.exists():
         messages = json.loads(args.session.read_text(encoding="utf-8"))
 
-    print(f"{Colors.FG_SUBTLE}Inicjalizacja modelu: {config['provider']} | {config['model']}{Colors.RESET}")
-    print()
+    terminal = Terminal(assume_yes=args.yes and bool(args.prompt))
+    if args.prompt and not sys.stdin.isatty():
+        terminal.ask = lambda _: ""  # nobody to ask: refuse
 
-    # Główna pętla
+    def run(text):
+        session = ESP32Agent(messages=messages, on_event=terminal.event, confirm=terminal.confirm)
+        terminal.finish(session.chat(text))
+        save_session(args.session, session.messages)
+        return session.messages
+
+    if args.prompt:
+        run(args.prompt)
+        return
+
+    config = model_config()
+    print(f"{Colors.FG_SUBTLE}Model: {config['provider']} | {config['model']}{Colors.RESET}\n")
     while True:
         try:
-            # Prompt w stylu terminalu
-            text = input(
-                f"{Colors.BOLD}{Colors.FG_MID_GRAY}Ty{Colors.RESET} {Colors.FG_SUBTLE}{PROMPT_MARK}{Colors.RESET} "
-            ).strip()
-
-            if not text:
-                continue
-
-            # Obsługa poleceń specjalnych
-            if text.lower() in {"exit", "quit"}:
-                print(f"{Colors.FG_SUBTLE}Żegnam! Do zobaczenia przy kolejnej {Colors.BOLD}sesji{Colors.FG_SUBTLE}.{Colors.RESET}")
-                break
-
+            text = input(f"{Colors.BOLD}Ty{Colors.RESET} {PROMPT_MARK} ").strip()
+        except (KeyboardInterrupt, EOFError):
+            print()
+            break
+        if not text:
+            continue
+        if text.lower() in {"exit", "quit"}:
+            break
+        try:
             if text == "/reset":
                 messages = None
-                save_session(args.session, ESP32Agent(on_event=tool_event).messages)
+                save_session(args.session, ESP32Agent().messages)
                 print("Rozmowa zresetowana.")
-                continue
-
-            if text == "/help":
-                print_help()
-                continue
-
-            if text == "/doctor":
-                print_divider()
-                print(json.dumps(get_device_info(), ensure_ascii=False, indent=2))
-                print_divider()
-                continue
-
-            # Zwykłe polecenie do agenta
-            if text:
-                # Pokaż, że agent "myśli" (wyświetlaj wywołania narzędzi)
-                session = ESP32Agent(messages=messages, on_event=tool_event)
-                result = session.chat(text)
-                messages = session.messages
+            elif not slash_command(text):
+                messages = run(text)
                 print()
-                print(format_assistant_output(result))
-                print()
-                save_session(args.session, messages)
-
-        except (KeyboardInterrupt, EOFError):
-            print(f"\n{Colors.FG_SUBTLE}Zakończono działanie agenta.{Colors.RESET}")
-            break
+        except KeyboardInterrupt:
+            # The unfinished turn is dropped so that the history stays valid for the model.
+            terminal._end_line()
+            terminal.printed = False
+            print("\nPrzerwano. Operacje wykonane przed przerwaniem zostają na płytce.")
         except Exception as exc:
             print(format_assistant_output(f"Błąd: {exc}", is_error=True))
-            print()
 
 
 if __name__ == "__main__":

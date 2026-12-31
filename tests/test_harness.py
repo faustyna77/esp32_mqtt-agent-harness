@@ -64,13 +64,24 @@ class HarnessTests(unittest.TestCase):
         ]
         execute.return_value = {"success": True, "status": {"running": True}}
         events = []
-        agent = ESP32Agent(on_event=events.append)
+        agent = ESP32Agent(on_event=events.append, confirm=lambda name, arguments: True)
         self.assertEqual(agent.chat("Uruchom blink"), "Program działa.")
         execute.assert_called_once_with("start_program", {"name": "blink"})
         self.assertEqual(agent.messages[-2]["role"], "tool")
         self.assertEqual(agent.messages[-2]["tool_call_id"], "call-1")
         self.assertTrue(json.loads(agent.messages[-2]["content"])["success"])
-        self.assertEqual(len(events), 2)
+        self.assertEqual([e["type"] for e in events], ["tool_call", "tool_result", "text"])
+
+    @patch("agent.execute_tool")
+    @patch("agent.chat_completion")
+    def test_hardware_change_needs_approval(self, completion, execute):
+        for confirm in (None, lambda name, arguments: False):
+            completion.side_effect = [
+                [chunk(calls=[call("{}", "turn_led_on", "1")])], [chunk("Nie włączam.")]]
+            agent = ESP32Agent(confirm=confirm)
+            agent.chat("Włącz diodę")
+            self.assertFalse(json.loads(agent.messages[-2]["content"])["success"])
+        execute.assert_not_called()
 
     @patch("agent.chat_completion")
     def test_bad_tool_json_is_recoverable(self, completion):
